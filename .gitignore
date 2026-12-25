@@ -1,0 +1,11 @@
+/target
+*.ppm
+*.log
+.DS_Store
+# Local planning drafts
+/simona-ui
+/simona-ui.md
+/struct.md
+# Local secret notes
+SECRET.md
+UI_STYLE.md
