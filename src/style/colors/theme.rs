@@ -1,8 +1,6 @@
+use super::convert::{contrast_ratio, hex};
 use imgui::{Style, StyleColor};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU32, Ordering};
-
-static ACTIVE_ALPHA_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 
 thread_local! {
     static ACTIVE_THEME: Cell<SimonaTheme> = const { Cell::new(SimonaTheme::matte_dark()) };
@@ -11,36 +9,6 @@ thread_local! {
 #[inline]
 pub fn active_theme() -> SimonaTheme {
     ACTIVE_THEME.with(Cell::get)
-}
-
-#[inline]
-pub fn current_alpha() -> f32 {
-    f32::from_bits(ACTIVE_ALPHA_BITS.load(Ordering::Relaxed))
-}
-
-/// Multiplies a color's alpha channel by the active window fade alpha.
-#[inline]
-pub fn apply_alpha(mut c: [f32; 4]) -> [f32; 4] {
-    c[3] *= current_alpha();
-    c
-}
-
-/// RAII guard that multiplies the active DrawList alpha scope for nested custom rendering.
-pub struct RenderAlphaGuard {
-    prev_bits: u32,
-}
-
-impl Drop for RenderAlphaGuard {
-    fn drop(&mut self) {
-        ACTIVE_ALPHA_BITS.store(self.prev_bits, Ordering::Relaxed);
-    }
-}
-
-pub fn push_render_alpha(alpha: f32) -> RenderAlphaGuard {
-    let prev_bits = ACTIVE_ALPHA_BITS.load(Ordering::Relaxed);
-    let next = (f32::from_bits(prev_bits) * alpha.clamp(0.0, 1.0)).to_bits();
-    ACTIVE_ALPHA_BITS.store(next, Ordering::Relaxed);
-    RenderAlphaGuard { prev_bits }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,87 +114,6 @@ pub struct SimonaTheme {
     pub text_primary: [f32; 4],
     pub text_muted: [f32; 4],
     pub radius: f32,
-}
-
-/// Converts an sRGB hex color (`0xRRGGBB`) and alpha into normalized `[0.0..1.0]` RGBA.
-/// `imgui-glium-renderer` performs sRGB-to-linear conversion in its shader.
-pub const fn hex(rgb: u32, alpha: f32) -> [f32; 4] {
-    [
-        ((rgb >> 16) & 0xFF) as f32 / 255.0,
-        ((rgb >> 8) & 0xFF) as f32 / 255.0,
-        (rgb & 0xFF) as f32 / 255.0,
-        alpha,
-    ]
-}
-
-/// Packs normalized RGB `[0.0..1.0]` into `0xRRGGBB`.
-pub fn rgb_to_u32(rgba: [f32; 4]) -> u32 {
-    let r = (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u32;
-    let g = (rgba[1].clamp(0.0, 1.0) * 255.0).round() as u32;
-    let b = (rgba[2].clamp(0.0, 1.0) * 255.0).round() as u32;
-    (r << 16) | (g << 8) | b
-}
-
-/// Converts HSV (`hue_deg: 0..360`, `sat: 0..1`, `val: 0..1`) into `0xRRGGBB`.
-pub fn hsv_to_rgb_u32(hue_deg: f32, sat: f32, val: f32) -> u32 {
-    let h = hue_deg.rem_euclid(360.0);
-    let s = sat.clamp(0.0, 1.0);
-    let v = val.clamp(0.0, 1.0);
-    let c = v * s;
-    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
-    let m = v - c;
-    let (r, g, b) = if h < 60.0 {
-        (c, x, 0.0)
-    } else if h < 120.0 {
-        (x, c, 0.0)
-    } else if h < 180.0 {
-        (0.0, c, x)
-    } else if h < 240.0 {
-        (0.0, x, c)
-    } else if h < 300.0 {
-        (x, 0.0, c)
-    } else {
-        (c, 0.0, x)
-    };
-    rgb_to_u32([r + m, g + m, b + m, 1.0])
-}
-
-/// Converts `0xRRGGBB` into `(hue_deg: 0..360, sat: 0..1, val: 0..1)`.
-pub fn rgb_u32_to_hsv(rgb: u32) -> (f32, f32, f32) {
-    let c = hex(rgb, 1.0);
-    let (r, g, b) = (c[0], c[1], c[2]);
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let delta = max - min;
-    let hue = if delta <= 1e-6 {
-        0.0
-    } else if (max - r).abs() <= 1e-6 {
-        60.0 * (((g - b) / delta).rem_euclid(6.0))
-    } else if (max - g).abs() <= 1e-6 {
-        60.0 * (((b - r) / delta) + 2.0)
-    } else {
-        60.0 * (((r - g) / delta) + 4.0)
-    };
-    let sat = if max <= 1e-6 { 0.0 } else { delta / max };
-    (hue.rem_euclid(360.0), sat, max)
-}
-
-fn relative_luminance(c: [f32; 4]) -> f32 {
-    fn channel(v: f32) -> f32 {
-        if v <= 0.03928 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    }
-    0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2])
-}
-
-pub fn contrast_ratio(a: [f32; 4], b: [f32; 4]) -> f32 {
-    let la = relative_luminance(a);
-    let lb = relative_luminance(b);
-    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
-    (hi + 0.05) / (lo + 0.05)
 }
 
 impl SimonaTheme {
@@ -472,24 +359,6 @@ mod tests {
                 "preset {} container contrast {:.2}:1 is below 4.5:1",
                 preset.name,
                 container_ratio
-            );
-        }
-    }
-
-    #[test]
-    fn hsv_round_trip_preserves_color() {
-        for preset in ACCENT_PRESETS {
-            let (h, s, v) = rgb_u32_to_hsv(preset.rgb);
-            let back = hsv_to_rgb_u32(h, s, v);
-            let r_diff = (((preset.rgb >> 16) & 0xFF) as i32 - ((back >> 16) & 0xFF) as i32).abs();
-            let g_diff = (((preset.rgb >> 8) & 0xFF) as i32 - ((back >> 8) & 0xFF) as i32).abs();
-            let b_diff = ((preset.rgb & 0xFF) as i32 - (back & 0xFF) as i32).abs();
-            assert!(
-                r_diff <= 1 && g_diff <= 1 && b_diff <= 1,
-                "round-trip mismatch for {}: 0x{:06X} -> 0x{:06X}",
-                preset.name,
-                preset.rgb,
-                back
             );
         }
     }

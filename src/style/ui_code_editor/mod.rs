@@ -1,0 +1,209 @@
+//! Reusable multiline code editor with viewport-culled line gutter, syntax highlighting,
+//! smooth caret interpolation, active-line highlight, and automatic cursor-following scroll.
+
+mod caret;
+mod palette;
+mod render;
+
+pub use palette::{CodeEditorOptions, SyntaxPalette};
+
+use crate::backend::syntax::SyntaxLanguage;
+use crate::style::colors::SimonaTheme;
+use crate::style::metrics::{FontSet, UiMetrics};
+use crate::style::ui_textfield::CodeEditorStyle;
+use imgui::{InputTextFlags, InputTextMultilineCallback, StyleColor, StyleVar, Ui, WindowFlags};
+
+/// Renders a multiline code editor with synchronized gutter, live syntax highlighting,
+/// smooth caret motion (solid while typing/moving), and automatic scroll-to-cursor.
+/// Returns `true` when `source` was modified.
+pub fn draw_code_editor(
+    ui: &Ui,
+    id: i32,
+    source: &mut String,
+    size: [f32; 2],
+    fonts: &FontSet,
+    theme: &SimonaTheme,
+    opts: CodeEditorOptions,
+) -> bool {
+    let m = UiMetrics::default();
+    let ed_style = CodeEditorStyle::from_theme(theme);
+    let syntax = SyntaxPalette::from_theme(theme);
+    let _id = ui.push_id_int(id);
+    let _mono = fonts.push_mono_lg(ui);
+
+    let line_h = ui.text_line_height().max(1.0);
+    let pad_x = 12.0 * m.scale;
+    let pad_y = 10.0 * m.scale;
+
+    let mut line_count = 0usize;
+    let mut max_line_chars = 0usize;
+    for line in source.split('\n') {
+        line_count += 1;
+        max_line_chars = max_line_chars.max(line.len());
+    }
+    line_count = line_count.max(1);
+
+    let char_w = ui.calc_text_size("M")[0].max(7.0);
+    let (gutter_w, digit_w) = if opts.show_line_numbers {
+        let mut digits = 1usize;
+        let mut n = line_count;
+        while n >= 10 {
+            n /= 10;
+            digits += 1;
+        }
+        let digit_w = ui.calc_text_size("9")[0].max(char_w * 0.9);
+        let w = (digit_w * digits.max(3) as f32 + pad_x * 2.0).max(44.0 * m.scale);
+        (w, digit_w)
+    } else {
+        (0.0, 0.0)
+    };
+    let radius = theme.radius * m.scale;
+
+    let _outer_bg = ui.push_style_color(StyleColor::ChildBg, ed_style.editor_bg);
+    let _outer_round = ui.push_style_var(StyleVar::ChildRounding(radius));
+    let _outer_pad = ui.push_style_var(StyleVar::WindowPadding([0.0, 0.0]));
+    let _outer_border = ui.push_style_var(StyleVar::ChildBorderSize(0.0));
+
+    let mut changed = false;
+
+    ui.child_window("##simona_code_scroll")
+        .size(size)
+        .flags(WindowFlags::HORIZONTAL_SCROLLBAR)
+        .build(|| {
+            let avail = ui.content_region_avail();
+            let view_w = if size[0] > 0.0 {
+                size[0]
+            } else {
+                avail[0].max(1.0)
+            };
+            let view_h = if size[1] > 0.0 {
+                size[1]
+            } else {
+                avail[1].max(1.0)
+            };
+            let content_w = avail[0].max(view_w);
+            let content_h = avail[1].max(view_h);
+            let inner_h = (line_count as f32 * line_h + pad_y * 2.0).max(content_h);
+            let needed_editor_w = max_line_chars as f32 * char_w + pad_x * 4.0;
+            let editor_w = (content_w - gutter_w).max(needed_editor_w).max(120.0);
+
+            let scroll_y = ui.scroll_y();
+            let scroll_x = ui.scroll_x();
+            let first_vis = ((scroll_y - pad_y).max(0.0) / line_h).floor() as usize;
+            let vis_rows = (view_h / line_h).ceil() as usize + 3;
+            let last_vis = (first_vis + vis_rows).min(line_count);
+
+            let start = ui.cursor_screen_pos();
+
+            // 1. Render interactive multiline input first so we know exact cursor position
+            // for active-line highlighting and cursor-following auto-scroll.
+            // When syntax highlighting is active, keep FrameBg and Text transparent so the
+            // child InputTextMultiline draw list only composites the translucent selection
+            // rectangle without covering the highlighted tokens drawn on the parent list.
+            let highlight = opts.language != SyntaxLanguage::Plain;
+            ui.set_cursor_pos([gutter_w, 0.0]);
+            let frame_bg = if highlight {
+                [0.0, 0.0, 0.0, 0.0]
+            } else {
+                ed_style.editor_bg
+            };
+            let _bg = ui.push_style_color(StyleColor::FrameBg, frame_bg);
+            let text_col = if highlight {
+                [0.0, 0.0, 0.0, 0.0]
+            } else {
+                ed_style.text
+            };
+            let _text = ui.push_style_color(StyleColor::Text, text_col);
+            let _sel = ui.push_style_color(StyleColor::TextSelectedBg, theme.accent_soft);
+            let _border = ui.push_style_var(StyleVar::FrameBorderSize(0.0));
+            let _pad = ui.push_style_var(StyleVar::FramePadding([pad_x, pad_y]));
+            let _rounding = ui.push_style_var(StyleVar::FrameRounding(0.0));
+
+            let flags = InputTextFlags::ALLOW_TAB_INPUT | InputTextFlags::NO_HORIZONTAL_SCROLL;
+            let mut cursor_byte: Option<usize> = None;
+            changed = ui
+                .input_text_multiline("##code_input", source, [editor_w, inner_h])
+                .flags(flags)
+                .callback(
+                    InputTextMultilineCallback::ALWAYS,
+                    caret::CaretTracker {
+                        cursor_byte: &mut cursor_byte,
+                    },
+                )
+                .build();
+            let is_active = ui.is_item_active();
+
+            // Compute cursor row/col and update smooth caret + auto-scroll state.
+            let caret_state = caret::update_caret(
+                ui,
+                caret::CaretContext {
+                    id,
+                    source,
+                    is_active,
+                    cursor_byte,
+                    changed,
+                    start,
+                    view_w,
+                    view_h,
+                    gutter_w,
+                    pad_x,
+                    pad_y,
+                    line_h,
+                    scroll_x,
+                    scroll_y,
+                    scale: m.scale,
+                },
+            );
+
+            // 2. Draw gutter background, divider, and viewport-culled line numbers.
+            if opts.show_line_numbers {
+                render::draw_gutter(
+                    ui,
+                    render::GutterContext {
+                        start,
+                        gutter_w,
+                        inner_h,
+                        pad_x,
+                        pad_y,
+                        line_h,
+                        digit_w,
+                        first_vis,
+                        last_vis,
+                        active_row: caret_state.active_row,
+                        gutter_bg: ed_style.gutter_bg,
+                        border: ed_style.border,
+                        line_number: ed_style.line_number,
+                        active_number: theme.on_surface,
+                    },
+                );
+            }
+
+            // 3. Draw active-line highlight, syntax-highlighted tokens, and smooth caret.
+            if highlight {
+                render::draw_highlighted_layer(
+                    ui,
+                    render::HighlightContext {
+                        source,
+                        language: opts.language,
+                        syntax: &syntax,
+                        start,
+                        gutter_w,
+                        editor_w,
+                        view_h,
+                        pad_x,
+                        pad_y,
+                        line_h,
+                        char_w,
+                        scroll_y,
+                        first_vis,
+                        last_vis,
+                        active_row: caret_state.active_row,
+                        caret_draw: caret_state.caret_draw,
+                        scale: m.scale,
+                    },
+                );
+            }
+        });
+
+    changed
+}
