@@ -227,7 +227,7 @@ pub fn draw_insertion_marker(ui: &Ui, zone: &DropZoneSpec, slots: &[Rect], index
             };
             ([x0, y.round()], [x1, y.round()])
         }
-        ZoneLayout::Horizontal => {
+        ZoneLayout::Horizontal | ZoneLayout::Wrap => {
             let (x, y0, y1) = if clamped < slots.len() {
                 let s = slots[clamped];
                 (s.x - half_gap, s.y, s.y + s.h)

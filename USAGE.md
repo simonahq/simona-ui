@@ -313,16 +313,25 @@ if res.moved {
 
 ## 9. Shape-Agnostic Drag & Drop (`backend::dnd`, `wrapper::dnd`)
 
-`DropShape` supports `Rect`, `Circle`, `Polygon(Vec<[f32; 2]>)`, and `Custom { bounds, hit }`. `DndBoard::draw_scene` renders any caller-drawn object alongside arbitrary drop zones, item stacks, reorder indicators, and a cursor ghost, emitting `DropEvent { item_id, from_zone, to_zone, index }` so the caller owns all state.
+`DropShape` supports `Rect`, `Circle`, `Polygon(Vec<[f32; 2]>)`, and `Custom { bounds, hit }`. `DropZoneSpec` supports `ZoneLayout::{Vertical, Horizontal, Wrap}`, independent `.with_main_align(...)` / `.with_cross_align(...)` (with `.with_align(...)` setting both), `.with_cross_gap(...)`, and `.with_max_per_line(...)`. `DndBoard::draw_scene` renders any caller-drawn object alongside arbitrary drop zones, item stacks, reorder indicators, and a cursor ghost, emitting `DropEvent { item_id, from_zone, to_zone, index }` so the caller owns all state.
 
 ```rust
-use simona_ui::backend::dnd::{DndItemId, DropShape, DropZoneId, DropZoneSpec, ZoneLayout};
+use simona_ui::backend::dnd::{
+    DndItemId, DropShape, DropZoneId, DropZoneSpec, ZoneAlign, ZoneLayout,
+};
 use simona_ui::wrapper::dnd::{DndBoard, DndItem};
 use simona_ui::wrapper::layout::Rect;
 
 let zones = [
-    DropZoneSpec::new(DropZoneId(1), DropShape::Rect(top_rect)).with_layout(ZoneLayout::Horizontal),
-    DropZoneSpec::new(DropZoneId(2), DropShape::Circle { center, radius }).with_max_items(2),
+    DropZoneSpec::new(DropZoneId(1), DropShape::Rect(top_rect))
+        .with_layout(ZoneLayout::Wrap)
+        .with_main_align(ZoneAlign::Center)
+        .with_cross_align(ZoneAlign::Start)
+        .with_max_per_line(4),
+    DropZoneSpec::new(DropZoneId(2), DropShape::Rect(left_rect))
+        .with_layout(ZoneLayout::Vertical)
+        .with_main_align(ZoneAlign::Start)
+        .with_cross_align(ZoneAlign::End),
     DropZoneSpec::new(DropZoneId(3), DropShape::Polygon(triangle_verts)),
 ];
 
