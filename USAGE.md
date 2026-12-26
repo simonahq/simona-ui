@@ -98,6 +98,36 @@ WindowEvent::Resized(new_size) => {
 }
 ```
 
+### Physical Keyboard Input & System Clipboard (`backend::input`, `backend::clipboard`)
+
+Install `SystemClipboard` once at startup and route keyboard events through `InputHandler` using typed `PhysicalKey` + `Modifiers` (no string key names or character hardcoding):
+
+```rust
+use simona_ui::backend::clipboard;
+use simona_ui::backend::input::{InputHandler, KeyInputEvent, Modifiers, PhysicalKey, Shortcut};
+
+clipboard::install(&mut imgui);
+let mut input_handler = InputHandler::new();
+
+// Inside your backend keyboard callback:
+let res = input_handler.handle_key_event(
+    imgui.io_mut(),
+    KeyInputEvent {
+        key: PhysicalKey::from_evdev_scancode(scancode), // or from_win32_vk(vk)
+        pressed,
+        repeat,
+        modifiers: Modifiers { ctrl, shift, alt, super_key },
+        text: event_text,
+    },
+);
+if let Some(Shortcut::Save) = res.shortcut {
+    // handle layout-independent Ctrl+S
+}
+
+// On window focus loss:
+input_handler.reset(imgui.io_mut());
+```
+
 ---
 
 ## 4. Core Menu Composition (`Window`, `Frame`, `Navigation`, `Board`)

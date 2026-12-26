@@ -17,6 +17,13 @@
 - **Titlebar awareness**: `TitlebarController` detects Windows, Wayland, X11, and common tiling window managers.
 - **Proportional metrics & typography**: embedded `Adwaita Sans` / `Adwaita Mono` with global `set_ui_scale(f32)` scaling.
 
+## System Dependencies
+
+- **Rust toolchain**: Rust with `edition = "2024"` support (1.85+), pinned to `imgui = "0.12.0"`.
+- **Linux (Wayland)**: `wl-clipboard` (`wl-copy`, `wl-paste`) for system clipboard; `pkg-config`, `libxkbcommon`, `wayland`, and OpenGL/Mesa development libraries for standalone `winit`/`glium` builds.
+- **Linux (X11)**: `xclip` or `xsel` for system clipboard; `libX11`, `libXi`, `libXrandr`, and `libXcursor` for standalone builds.
+- **Windows**: system clipboard works out of the box (`clip` / PowerShell); MSVC Build Tools (or `cargo-xwin` for cross-compilation from Linux).
+
 ## Build & Demo
 
 ```sh
