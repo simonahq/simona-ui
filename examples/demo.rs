@@ -11,11 +11,14 @@ use winit::event::{Event, WindowEvent};
 use winit::event_loop::EventLoop;
 
 use simona_ui::backend::bind::{BindMode, BindState};
+use simona_ui::backend::dnd::{
+    DndItemId, DropShape, DropZoneId, DropZoneSpec, ZoneAlign, ZoneLayout,
+};
 use simona_ui::backend::settings::{
     BindSetting, BoolSetting, BoolStyle, ButtonSetting, ColorSetting, ModeSetting,
     MultiBoolSetting, SliderSetting, TextFieldSetting,
 };
-use simona_ui::style::colors::{SimonaTheme, hex};
+use simona_ui::style::colors::{SimonaTheme, active_theme, apply_alpha, hex};
 use simona_ui::style::icons::IconKind;
 use simona_ui::style::metrics::{FontSet, UiMetrics};
 use simona_ui::style::ui_card::{CardAction, ModuleCard};
@@ -23,8 +26,11 @@ use simona_ui::wrapper::boards::board_h::board_h;
 use simona_ui::wrapper::boards::board_v::board_v;
 use simona_ui::wrapper::boards::Board;
 use simona_ui::wrapper::controllers::{TitlebarAction, TitlebarController, TitlebarKind};
+use simona_ui::wrapper::dnd::{DndBoard, DndItem};
 use simona_ui::wrapper::element::{Element, ElementId, Widget};
 use simona_ui::wrapper::frames::Frame;
+use simona_ui::wrapper::hud::{HudContainer, HudRow, HudRowStyle, TimerWidget, Watermark};
+use simona_ui::wrapper::layout::Rect;
 use simona_ui::wrapper::navigation::{NavItem, NavItemStyle, NavOrientation, Navigation};
 use simona_ui::wrapper::windows::bind_window::BindWindow;
 use simona_ui::wrapper::windows::burger_window::{BurgerItem, BurgerWindow};
@@ -107,6 +113,12 @@ struct DemoState {
     config_actions: Board,
     settings_popup: Option<SettingsWindow>,
     bind_popup: Option<(usize, BindWindow)>,
+    hud_drag_toggle: BoolSetting,
+    dnd_board: DndBoard,
+    dnd_items: Vec<(DndItemId, &'static str, DropZoneId)>,
+    watermark: Watermark,
+    keybinds_hud: HudContainer,
+    timer_hud: TimerWidget,
 }
 
 const TAB_PALETTE: [Option<[f32; 4]>; 4] = [
@@ -125,10 +137,11 @@ impl DemoState {
             NavOrientation::Vertical,
             NavItemStyle::IconAndText,
         );
-        nav.active_index = initial_tab.min(2);
+        nav.active_index = initial_tab.min(3);
         nav.push(NavItem::new("modules", "Modules").with_icon(IconKind::Aim));
         nav.push(NavItem::new("visuals", "Visuals").with_icon(IconKind::Eye));
         nav.push(NavItem::new("config", "Config").with_icon(IconKind::Sliders));
+        nav.push(NavItem::new("hud_dnd", "HUD & DnD").with_icon(IconKind::Grid));
 
         // Context menu on right-click over any navigation item (color, order, rename).
         let nav_burger = BurgerWindow::new(
@@ -184,6 +197,12 @@ impl DemoState {
             "Accent Color",
             [0.69, 0.48, 0.33, 1.0],
         ));
+        let long_modes: Vec<String> = (1..=24).map(|i| format!("Preset #{i:02}")).collect();
+        visuals_board.push(ModeSetting::new(
+            Element::new(ElementId(205), 0.0, 0.0, 0.0, 0.0),
+            "Long List (24)",
+            long_modes,
+        ));
 
         let mut config_board = board_v(Element::new(ElementId(300), 0.0, 0.0, 0.0, 96.0), "Config");
         config_board.push(TextFieldSetting::new(
@@ -207,6 +226,28 @@ impl DemoState {
             "Load Config",
         ));
 
+        let hud_drag_toggle = BoolSetting::new(
+            Element::new(ElementId(401), 0.0, 0.0, 0.0, 0.0),
+            "Allow HUD Dragging (can_drag)",
+            true,
+        )
+        .with_style(BoolStyle::Toggle);
+
+        let dnd_items = vec![
+            (DndItemId(1), "Name", DropZoneId(1)),
+            (DndItemId(2), "Health", DropZoneId(2)),
+            (DndItemId(3), "Weapon", DropZoneId(3)),
+            (DndItemId(4), "Flags", DropZoneId(3)),
+        ];
+
+        let watermark = Watermark::new(ElementId(601), 540.0, 46.0).with_can_drag(true);
+        let keybinds_hud = HudContainer::new(ElementId(602), "Keybinds", 432.0, 210.0)
+            .with_icon(IconKind::Key)
+            .with_can_drag(true);
+        let timer_hud = TimerWidget::new(ElementId(603), "Action Timer", 432.0, 354.0)
+            .with_icon(IconKind::Zap)
+            .with_can_drag(true);
+
         Self {
             frame,
             nav,
@@ -220,6 +261,12 @@ impl DemoState {
             config_actions,
             settings_popup: None,
             bind_popup: None,
+            hud_drag_toggle,
+            dnd_board: DndBoard::new(),
+            dnd_items,
+            watermark,
+            keybinds_hud,
+            timer_hud,
         }
     }
 
@@ -271,6 +318,9 @@ impl DemoState {
         let visuals_board = &mut self.visuals_board;
         let config_board = &mut self.config_board;
         let config_actions = &mut self.config_actions;
+        let hud_drag_toggle = &mut self.hud_drag_toggle;
+        let dnd_board = &mut self.dnd_board;
+        let dnd_items = &mut self.dnd_items;
 
         let active_id = self
             .nav
@@ -314,6 +364,101 @@ impl DemoState {
                 }
                 ui.dummy([0.0, m.padding()]);
                 visuals_board.draw(ui);
+            }
+            "hud_dnd" => {
+                {
+                    let _f = ui.push_font(fonts.title);
+                    ui.text("HUD & Drag-and-Drop");
+                }
+                ui.dummy([0.0, m.half_padding()]);
+                hud_drag_toggle.draw(ui);
+                ui.dummy([0.0, m.half_padding()]);
+
+                let origin = ui.cursor_screen_pos();
+                let avail = ui.content_region_avail();
+                let scene_w = avail[0].max(360.0);
+                let scene_h = (avail[1] - m.padding()).max(260.0);
+                let scene_rect = Rect::new(origin[0], origin[1], scene_w, scene_h);
+
+                let pad = m.padding();
+                let top_h = (56.0 * m.scale).round();
+                let top_rect = Rect::new(
+                    scene_rect.x + pad,
+                    scene_rect.y + pad,
+                    scene_rect.w - pad * 2.0,
+                    top_h,
+                );
+                let body_y = top_rect.y + top_rect.h + pad;
+                let body_h = (scene_rect.h - top_h - pad * 3.0).max(120.0);
+                let circle_r = (body_h * 0.38).min(scene_rect.w * 0.16);
+                let circle_center = [scene_rect.x + pad + circle_r + 8.0, body_y + body_h * 0.5];
+                let tri_w = scene_rect.w * 0.28;
+                let tri_x = scene_rect.x + scene_rect.w - pad - tri_w;
+                let tri_verts = vec![
+                    [tri_x + tri_w * 0.5, body_y],
+                    [tri_x + tri_w, body_y + body_h],
+                    [tri_x, body_y + body_h],
+                ];
+
+                let zones = [
+                    DropZoneSpec::new(DropZoneId(1), DropShape::Rect(top_rect))
+                        .with_layout(ZoneLayout::Horizontal)
+                        .with_align(ZoneAlign::Center),
+                    DropZoneSpec::new(
+                        DropZoneId(2),
+                        DropShape::Circle {
+                            center: circle_center,
+                            radius: circle_r,
+                        },
+                    )
+                    .with_max_items(2),
+                    DropZoneSpec::new(DropZoneId(3), DropShape::Polygon(tri_verts)),
+                ];
+
+                let view_items: Vec<DndItem<'_>> = dnd_items
+                    .iter()
+                    .map(|&(id, label, zone)| DndItem::new(id, label, zone))
+                    .collect();
+
+                if let Some(ev) =
+                    dnd_board.draw_scene(ui, scene_rect, &zones, &view_items, |ui, b| {
+                        let theme = active_theme();
+                        let cx = b.x + b.w * 0.5;
+                        let cy = body_y + body_h * 0.5;
+                        let obj = Rect::new(
+                            cx - 38.0 * m.scale,
+                            cy - 52.0 * m.scale,
+                            76.0 * m.scale,
+                            104.0 * m.scale,
+                        );
+                        let dl = ui.get_window_draw_list();
+                        dl.add_rect(obj.min(), obj.max(), apply_alpha(theme.surface_container_high))
+                            .rounding(theme.radius * m.scale)
+                            .filled(true)
+                            .build();
+                        dl.add_rect(obj.min(), obj.max(), apply_alpha(theme.outline))
+                            .rounding(theme.radius * m.scale)
+                            .thickness(1.2)
+                            .build();
+                    })
+                    && let Some(pos) = dnd_items.iter().position(|(id, _, _)| *id == ev.item_id)
+                {
+                    let mut entry = dnd_items.remove(pos);
+                    entry.2 = ev.to_zone;
+                    let mut seen = 0usize;
+                    let mut insert_at = dnd_items.len();
+                    for (idx, (_, _, z)) in dnd_items.iter().enumerate() {
+                        if *z == ev.to_zone {
+                            if seen == ev.index {
+                                insert_at = idx;
+                                break;
+                            }
+                            seen += 1;
+                        }
+                    }
+                    dnd_items.insert(insert_at, entry);
+                }
+                ui.dummy([scene_w, scene_h]);
             }
             _ => {
                 {
@@ -410,6 +555,48 @@ impl DemoState {
             if !alive {
                 self.bind_popup = None;
             }
+        }
+
+        let show_hud = self
+            .nav
+            .items
+            .get(self.nav.active_index)
+            .is_some_and(|it| it.id == "hud_dnd");
+        if show_hud {
+            let allow_drag = self.hud_drag_toggle.value;
+            self.watermark.draggable.can_drag = allow_drag;
+            self.keybinds_hud.draggable.can_drag = allow_drag;
+            self.timer_hud.draggable.can_drag = allow_drag;
+
+            self.watermark.draw(ui, &["Simona", "144 fps", "12 ms"]);
+            let rows = [
+                HudRow::new("Aimbot")
+                    .with_right("[F] Toggle")
+                    .with_style(HudRowStyle::Accent),
+                HudRow::new("Triggerbot")
+                    .with_right("[V] Hold")
+                    .with_style(HudRowStyle::Normal),
+                HudRow::new("Fake Lag")
+                    .with_right("[Z] Off")
+                    .with_style(HudRowStyle::Muted),
+            ];
+            self.keybinds_hud.draw_rows(ui, &rows);
+            let progress = ((ui.time() * 0.25).sin() * 0.5 + 0.5) as f32;
+            let theme = active_theme();
+            self.timer_hud.bar_color = Some(if progress < 0.25 {
+                theme.danger
+            } else {
+                theme.primary
+            });
+            let mut buf = [0u8; 16];
+            let label = {
+                use std::io::Write;
+                let mut cur = std::io::Cursor::new(&mut buf[..]);
+                let _ = write!(cur, "{:.1}s", progress * 40.0);
+                let len = cur.position() as usize;
+                std::str::from_utf8(&buf[..len]).unwrap_or("0.0s")
+            };
+            self.timer_hud.draw(ui, label, progress);
         }
     }
 }

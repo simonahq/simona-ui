@@ -11,14 +11,17 @@ src/
 │   ├── animation.rs      # Monotonic easing curves, AnimationPresets, AnimValue, lerp_color
 │   ├── bind.rs           # BindMode, BindState, physical key polling with want_text_input guard
 │   ├── clipboard.rs      # Cross-platform clipboard helpers
+│   ├── dnd/              # Shape-agnostic Drag & Drop (DropShape, DropZoneSpec, DndState)
+│   ├── draggable.rs      # Reusable Draggable region with explicit can_drag, handle, snap, Z-order
 │   ├── draw_util.rs      # Zero-allocation DrawList primitive helpers + DrawUtil::shadow
 │   ├── font_util.rs      # Font measurement and text layout helpers
-│   ├── input.rs          # Layout-independent physical key mapping and shortcut helpers
+│   ├── glium_support.rs  # Optional `feature = "glium"` IconAtlas GPU upload helper
+│   ├── input/            # Layout-independent PhysicalKey, Modifiers, Shortcut, InputHandler, winit bridge
 │   ├── settings.rs       # Pure data models for settings (Bool, Slider, Mode, MultiBool, Color, Text, Button, Bind)
-│   ├── svg.rs            # Single-pipeline SVG -> tiny_skia::Path parser, rasterizer, IconAtlas
-│   └── syntax.rs         # Zero-allocation streaming line tokenizer for code editors
+│   ├── svg/              # Single-pipeline SVG -> tiny_skia::Path parser, rasterizer, IconAtlas
+│   └── syntax/           # Streaming SyntaxTokenizer trait, PlainTokenizer, LuaTokenizer
 ├── style/
-│   ├── colors.rs         # SimonaTheme tonal dark palette, thread-local active_theme(), RenderAlphaGuard
+│   ├── colors/           # SimonaTheme (3 canonical text roles + tonal surfaces), active_theme(), RenderAlphaGuard
 │   ├── icons.rs          # Build-time IconKind enum + lock-free OnceLock IconAtlas renderer
 │   ├── logo.rs           # Brand mark renderer backed by IconAtlas
 │   ├── metrics.rs        # UiMetrics, global atomic ui_scale, Adwaita Sans/Mono font loader
@@ -27,16 +30,18 @@ src/
 │   ├── ui_boolean.rs     # Single-row bool setting + shared draw_toggle_pill
 │   ├── ui_button.rs      # Unified animated draw_button primitive (standard, ghost, filled_primary)
 │   ├── ui_card.rs        # ModuleCard with non-overlapping LMB/RMB/MMB hitboxes
-│   ├── ui_code_editor.rs # Viewport-culled code editor with gutter and syntax highlighting
+│   ├── ui_code_editor/   # Viewport-culled code editor with gutter, smooth caret, and SyntaxTokenizer
 │   ├── ui_collapsible.rs # Animated accordion section with header action buttons
-│   ├── ui_colorpicker.rs # Custom SV + Hue + optional Alpha + HEX floating picker
+│   ├── ui_colorpicker/   # Custom SV + Hue + optional Alpha + HEX floating picker
 │   ├── ui_divider.rs     # Horizontal divider helper and Divider widget
+│   ├── ui_dnd.rs         # DropShape, chip, foreground ghost, and insertion marker renderers
 │   ├── ui_dropdown.rs    # Floating animated dropdown primitive
+│   ├── ui_hud.rs         # Shared HUD panel, divider, and animated progress bar renderers
 │   ├── ui_mode.rs        # Single-choice ModeSetting over ui_dropdown
 │   ├── ui_multibool.rs   # Multi-flag MultiBoolSetting over ui_dropdown
 │   ├── ui_navigation.rs  # Navigation renderer built on draw_button
 │   ├── ui_popup.rs       # Composable modal body helpers (draw_modal_body_with, draw_confirm_body)
-│   ├── ui_settings.rs    # High-level settings rows and accent picker controls
+│   ├── ui_settings/      # High-level settings rows, slim slider, and accent picker controls
 │   ├── ui_slider.rs      # Single-row animated slider with stack-formatted readout
 │   ├── ui_textfield.rs   # Single-row text input + CodeEditorStyle helper
 │   ├── ui_titlebar_nav.rs# Compact titlebar navigation strip
@@ -44,11 +49,13 @@ src/
 └── wrapper/
     ├── element.rs        # Element (id, x, y, width, height, parent) + Widget trait
     ├── layout.rs         # Declarative Rect, Insets, Alignment, AttachSide, CrossAlign, Placement
+    ├── dnd.rs            # DndBoard wrapper composing arbitrary objects, drop zones, and cached buffers
     ├── frames.rs         # Frame shell with default elevation shadow and optional nav layout
+    ├── hud/              # Draggable HUD widgets (Watermark, HudContainer, TimerWidget) over shared shell
     ├── boards.rs         # Board grid/strip containers (board_v, board_h, BoardOptions)
     ├── navigation.rs     # Navigation state, reordering, per-item color & icons
     ├── notifications.rs  # Animated toast NotificationManager
-    ├── controllers.rs    # TitlebarController + OS / Wayland / X11 / tiling WM detection
+    ├── controllers.rs    # TitlebarController + OS / Wayland / X11 / tiling WM detection (+ winit helper)
     └── windows/
         ├── shell.rs           # WindowShell lifecycle (ENTER/EXIT fade, shadow, outside-click, Escape)
         ├── header.rs          # Shared popup header (title + close icon + divider)

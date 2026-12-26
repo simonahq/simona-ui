@@ -27,10 +27,10 @@ imgui = "0.12.0"
 Run once after creating `imgui::Context` (works in both `winit` desktop apps and `hudhook`'s `ImguiRenderLoop::initialize`):
 
 ```rust
-use simona_ui::style::colors::{SimonaTheme, hex};
+use simona_ui::style::colors::SimonaTheme;
 
 // Configures ini_filename(None), SystemClipboard, UI scale, embedded fonts, and theme in one call.
-let theme = SimonaTheme::matte_dark().with_accent(hex(0xCFA8E2, 1.0));
+let theme = SimonaTheme::matte_dark().with_accent(0xCFA8E2);
 let fonts = simona_ui::init_context(&mut imgui, 1.0, theme);
 ```
 
@@ -286,7 +286,85 @@ ui_bind::draw_bind_icon_trigger_with(ui, id, "FOV", &mut bind_state, opts, |ui| 
 
 ---
 
-## 8. Adding Custom Icons & Headless Verification
+## 8. Draggable Regions (`backend::draggable`)
+
+`Draggable` composes with `Element` and `Placement` to provide pointer dragging, optional local drag handles, clamping, and edge/grid snapping. By default it uses `DragMode::Ghost` (keeps the widget anchored while drawing a foreground outline preview, committing on release with zero lag); switch to `DragMode::Live` via `.with_mode(DragMode::Live)`. `wrapper::windows::Window` also embeds `Draggable` (`WindowFlags::NO_MOVE`), so menu position can be saved/restored identically to HUD widgets. Drag permission is controlled explicitly via `can_drag: bool` (never coupled to a specific menu state): when `false`, the widget stays pinned and consumes no input.
+
+```rust
+use simona_ui::backend::draggable::{Draggable, SnapConfig};
+use simona_ui::wrapper::element::ElementId;
+use simona_ui::wrapper::layout::{Alignment, Placement, Rect};
+
+let mut drag = Draggable::from_placement(
+    ElementId(1),
+    Placement::inside(Rect::new(0.0, 0.0, 1280.0, 720.0), [200.0, 48.0]).align(Alignment::TopRight),
+)
+.with_snap(SnapConfig::NONE.with_grid(4.0).with_edge(10.0));
+
+// Enable dragging under any application-defined condition (edit mode, chat open, menu open, etc.):
+drag.can_drag = is_edit_mode;
+let res = drag.update(ui);
+if res.moved {
+    save_position_to_config(res.pos);
+}
+```
+
+---
+
+## 9. Shape-Agnostic Drag & Drop (`backend::dnd`, `wrapper::dnd`)
+
+`DropShape` supports `Rect`, `Circle`, `Polygon(Vec<[f32; 2]>)`, and `Custom { bounds, hit }`. `DndBoard::draw_scene` renders any caller-drawn object alongside arbitrary drop zones, item stacks, reorder indicators, and a cursor ghost, emitting `DropEvent { item_id, from_zone, to_zone, index }` so the caller owns all state.
+
+```rust
+use simona_ui::backend::dnd::{DndItemId, DropShape, DropZoneId, DropZoneSpec, ZoneLayout};
+use simona_ui::wrapper::dnd::{DndBoard, DndItem};
+use simona_ui::wrapper::layout::Rect;
+
+let zones = [
+    DropZoneSpec::new(DropZoneId(1), DropShape::Rect(top_rect)).with_layout(ZoneLayout::Horizontal),
+    DropZoneSpec::new(DropZoneId(2), DropShape::Circle { center, radius }).with_max_items(2),
+    DropZoneSpec::new(DropZoneId(3), DropShape::Polygon(triangle_verts)),
+];
+
+if let Some(ev) = dnd_board.draw_scene(ui, scene_rect, &zones, &items, |ui, bounds| {
+    // Draw any underlying object (silhouette, card, polygon, etc.).
+}) {
+    // Apply ev.item_id -> ev.to_zone at ev.index in your application state.
+}
+```
+
+---
+
+## 10. Modular HUD Widgets (`wrapper::hud`)
+
+All HUD widgets build on `backend::draggable::Draggable` (`x`, `y`, `width`, `height`, `can_drag`, `Placement`, `ShadowStyle`):
+
+```rust
+use simona_ui::style::icons::IconKind;
+use simona_ui::wrapper::element::ElementId;
+use simona_ui::wrapper::hud::{HudContainer, HudRow, HudRowStyle, TimerWidget, Watermark};
+
+// Watermark: icon + delimiter-separated segments.
+watermark.draggable.can_drag = can_drag_hud;
+watermark.draw(ui, &["App", "144 fps", "12 ms"]);
+
+// HudContainer: titled auto-sizing list with explicit per-row styling (or `draw_with` for custom UI).
+let rows = [
+    HudRow::new("Feature A").with_right("[F] Toggle").with_style(HudRowStyle::Accent),
+    HudRow::new("Feature B").with_right("[V] Hold").with_style(HudRowStyle::Muted),
+];
+keybinds_hud.draggable.can_drag = can_drag_hud;
+keybinds_hud.draw_rows(ui, &rows);
+
+// TimerWidget: icon, title, value text, animated progress bar, and dynamic bar color.
+timer_hud.draggable.can_drag = can_drag_hud;
+timer_hud.bar_color = Some(theme.primary);
+timer_hud.draw(ui, "28.4s", 0.71);
+```
+
+---
+
+## 11. Adding Custom Icons & Headless Verification
 
 - **Built-in SVG icons**: drop any `.svg` file (`viewBox="0 0 24 24"`) into `assets/icons/` and rebuild. `build.rs` generates a matching `IconKind` variant automatically and `IconAtlas::build_builtin` packs it into the atlas.
 - **Procedural host icons**: pass `IconSource::Custom(fn_ptr)` to `icons::draw_icon_source`, `ButtonSpec::custom_icon`, or `BurgerItem::with_icon_source`.
