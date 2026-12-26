@@ -1,59 +1,29 @@
-//! Zero-allocation streaming line tokenizer for syntax-highlighted code surfaces.
+//! Lua / Luau streaming line tokenizer implementing [`SyntaxTokenizer`].
 
-/// Supported syntax highlighting grammars.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SyntaxLanguage {
-    #[default]
-    Plain,
-    Lua,
-}
+use super::{SyntaxTokenizer, TokenKind, TokenSpan};
 
-/// Semantic token category mapped to a palette color by the renderer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TokenKind {
-    Plain,
-    Keyword,
-    Builtin,
-    String,
-    Number,
-    Comment,
-    Function,
-    Operator,
-}
+/// Zero-allocation streaming tokenizer for Lua / Luau syntax.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LuaTokenizer;
 
-/// Borrowed token slice referencing the input line with zero heap allocations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TokenSpan<'a> {
-    pub kind: TokenKind,
-    pub text: &'a str,
-}
+/// Shared static instance of [`LuaTokenizer`].
+pub static LUA_TOKENIZER: LuaTokenizer = LuaTokenizer;
 
-/// Tokenizes a single line, invoking `emit` for each span in order.
-/// Returns the updated `in_block_comment` state for the next line.
-pub fn for_each_token<'a>(
-    line: &'a str,
-    lang: SyntaxLanguage,
-    in_block_comment: bool,
-    mut emit: impl FnMut(TokenSpan<'a>),
-) -> bool {
-    match lang {
-        SyntaxLanguage::Plain => {
-            if !line.is_empty() {
-                emit(TokenSpan {
-                    kind: TokenKind::Plain,
-                    text: line,
-                });
-            }
-            false
-        }
-        SyntaxLanguage::Lua => tokenize_lua_line(line, in_block_comment, &mut emit),
+impl SyntaxTokenizer for LuaTokenizer {
+    fn tokenize_line<'a>(
+        &self,
+        line: &'a str,
+        in_block_comment: bool,
+        emit: &mut dyn FnMut(TokenSpan<'a>),
+    ) -> bool {
+        tokenize_lua_line(line, in_block_comment, emit)
     }
 }
 
 fn tokenize_lua_line<'a>(
     line: &'a str,
     mut in_block_comment: bool,
-    emit: &mut impl FnMut(TokenSpan<'a>),
+    emit: &mut dyn FnMut(TokenSpan<'a>),
 ) -> bool {
     let bytes = line.as_bytes();
     let len = bytes.len();
@@ -82,8 +52,7 @@ fn tokenize_lua_line<'a>(
     while i < len {
         let b = bytes[i];
 
-        // Whitespace run.
-        if b == b' ' || b == b'\t' || b == b'\r' {
+        if matches!(b, b' ' | b'\t' | b'\r') {
             let start = i;
             while i < len && matches!(bytes[i], b' ' | b'\t' | b'\r') {
                 i += 1;
@@ -95,7 +64,6 @@ fn tokenize_lua_line<'a>(
             continue;
         }
 
-        // Line or block comment: `--` / `--[[`.
         if b == b'-' && i + 1 < len && bytes[i + 1] == b'-' {
             if i + 3 < len && bytes[i + 2] == b'[' && bytes[i + 3] == b'[' {
                 if let Some(rel_close) = find_subslice(&bytes[i + 4..], b"]]") {
@@ -120,7 +88,6 @@ fn tokenize_lua_line<'a>(
             return false;
         }
 
-        // Quoted or interpolated string (`"`, `'`, `` ` ``).
         if matches!(b, b'"' | b'\'' | b'`') {
             let quote = b;
             let start = i;
@@ -143,7 +110,6 @@ fn tokenize_lua_line<'a>(
             continue;
         }
 
-        // Numeric literal (decimal, hex, binary, float, underscores).
         if b.is_ascii_digit() || (b == b'.' && i + 1 < len && bytes[i + 1].is_ascii_digit()) {
             let start = i;
             if b == b'0' && i + 1 < len && matches!(bytes[i + 1], b'x' | b'X' | b'b' | b'B') {
@@ -156,6 +122,9 @@ fn tokenize_lua_line<'a>(
                     && (bytes[i].is_ascii_digit()
                         || matches!(bytes[i], b'.' | b'_' | b'e' | b'E'))
                 {
+                    if bytes[i] == b'.' && bytes.get(i + 1) == Some(&b'.') {
+                        break;
+                    }
                     if matches!(bytes[i], b'e' | b'E')
                         && i + 1 < len
                         && matches!(bytes[i + 1], b'+' | b'-')
@@ -173,7 +142,6 @@ fn tokenize_lua_line<'a>(
             continue;
         }
 
-        // Identifier / keyword / builtin / function call.
         if b.is_ascii_alphabetic() || b == b'_' {
             let start = i;
             while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
@@ -198,13 +166,14 @@ fn tokenize_lua_line<'a>(
             continue;
         }
 
-        // Operators and punctuation.
         if is_lua_operator(b) {
             let start = i;
             i += 1;
             while i < len && is_lua_operator(bytes[i]) {
-                // Do not swallow `--` comment start into an operator span.
                 if bytes[i] == b'-' && i + 1 < len && bytes[i + 1] == b'-' {
+                    break;
+                }
+                if bytes[i] == b'.' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
                     break;
                 }
                 i += 1;
@@ -216,7 +185,6 @@ fn tokenize_lua_line<'a>(
             continue;
         }
 
-        // Advance cleanly over any UTF-8 scalar value.
         let ch_len = line[i..].chars().next().map_or(1, char::len_utf8);
         emit(TokenSpan {
             kind: TokenKind::Plain,
@@ -339,6 +307,7 @@ fn is_lua_builtin(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::syntax::{SyntaxLanguage, for_each_token};
 
     #[test]
     fn lua_tokenizer_classifies_keywords_strings_numbers_and_comments() {
@@ -368,11 +337,47 @@ mod tests {
         assert!(t1.contains(&(TokenKind::Comment, "--[[ open")));
 
         let mut t2 = Vec::new();
-        let state2 = for_each_token("still comment ]] local b = 2", SyntaxLanguage::Lua, state1, |t| {
-            t2.push((t.kind, t.text));
-        });
+        let state2 =
+            for_each_token("still comment ]] local b = 2", SyntaxLanguage::Lua, state1, |t| {
+                t2.push((t.kind, t.text));
+            });
         assert!(!state2);
         assert!(t2.contains(&(TokenKind::Comment, "still comment ]]")));
         assert!(t2.contains(&(TokenKind::Keyword, "local")));
+    }
+
+    #[test]
+    fn lua_tokenizer_handles_concat_after_number_and_leading_dot_float() {
+        let mut t1 = Vec::new();
+        LUA_TOKENIZER.tokenize_line("42..\"px\"", false, &mut |t| t1.push((t.kind, t.text)));
+        assert_eq!(
+            t1,
+            vec![
+                (TokenKind::Number, "42"),
+                (TokenKind::Operator, ".."),
+                (TokenKind::String, "\"px\""),
+            ]
+        );
+
+        let mut t2 = Vec::new();
+        LUA_TOKENIZER.tokenize_line("foo(.5)", false, &mut |t| t2.push((t.kind, t.text)));
+        assert_eq!(
+            t2,
+            vec![
+                (TokenKind::Function, "foo"),
+                (TokenKind::Operator, "("),
+                (TokenKind::Number, ".5"),
+                (TokenKind::Operator, ")"),
+            ]
+        );
+    }
+
+    #[test]
+    fn lua_tokenizer_preserves_exact_line_text_without_gaps() {
+        for line in ["0.2.0-20.2.0-2", "local s = \"привет 0.2.0-2\" -- коммент"] {
+            let mut reconstructed = String::new();
+            LUA_TOKENIZER.tokenize_line(line, false, &mut |t| reconstructed.push_str(t.text));
+            assert_eq!(reconstructed, line);
+        }
     }
 }
