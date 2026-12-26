@@ -62,6 +62,17 @@ impl Rect {
         [self.x + self.w * 0.5, self.y + self.h * 0.5]
     }
 
+    /// Returns `true` if `pt` lies inside `[self.x..=self.x + self.w, self.y..=self.y + self.h]`.
+    #[inline]
+    pub fn contains(self, pt: [f32; 2]) -> bool {
+        pt[0].is_finite()
+            && pt[1].is_finite()
+            && pt[0] >= self.x
+            && pt[0] <= self.x + self.w
+            && pt[1] >= self.y
+            && pt[1] <= self.y + self.h
+    }
+
     /// Shrinks the rectangle by `insets` (clamping dimensions to `>= 0`).
     #[inline]
     pub fn inset(self, insets: Insets) -> Self {

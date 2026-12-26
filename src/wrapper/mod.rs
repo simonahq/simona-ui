@@ -1,7 +1,9 @@
 pub mod boards;
 pub mod controllers;
+pub mod dnd;
 pub mod element;
 pub mod frames;
+pub mod hud;
 pub mod layout;
 pub mod navigation;
 pub mod notifications;
