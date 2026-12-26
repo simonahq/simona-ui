@@ -239,30 +239,36 @@ if let Some(sw) = &mut settings_win {
 }
 ```
 
-### Extending `BindWindow` (e.g., Target Value for a Slider Bind)
+### Extending `BindWindow` (Custom Actions & Extra Widgets)
 
-`BindWindow` and `ui_bind::draw_bind_icon_trigger_with` do not lock you into `Toggle`/`Hold` only:
+`BindWindow` and `ui_bind::draw_bind_icon_trigger_with` do not lock you into `Toggle`/`Hold` or fixed actions. Compose any owned `Widget` via `BindWindow::push(...)`, configure modes/header via `BindBodyOptions`, or append immediate-mode `simona-ui` controls (such as a target-value slider) inside `extra_body`:
 
 ```rust
 use simona_ui::style::ui_bind::{self, BindBodyOptions};
+use simona_ui::style::ui_settings::draw_slim_slider;
 
 let opts = BindBodyOptions {
     show_modes: true, // set false for one-shot or custom-action binds
     ..BindBodyOptions::default()
 };
 
+// Floating BindWindow with custom controls:
 if let Some(bw) = &mut bind_win {
+    bw.options = opts;
     if !bw.draw_window_with(ui, |ui| {
-        // Render a target-value slider or any custom widget inside the bind popup.
-        ui.slider("Target FOV", 1.0, 180.0, &mut target_fov);
+        let w = ui.content_region_avail()[0];
+        let readout = format!("{target_fov:.1}");
+        draw_slim_slider(ui, "##target_fov", &mut target_fov, 1.0, 180.0, &readout, w, &mut anim);
     }) {
         bind_win = None;
     }
 }
 
-// Or inline on any control:
+// Or inline bind icon trigger on any custom row/setting:
 ui_bind::draw_bind_icon_trigger_with(ui, id, "FOV", &mut bind_state, opts, |ui| {
-    ui.slider("Override", 1.0, 180.0, &mut target_fov);
+    let w = ui.content_region_avail()[0];
+    let readout = format!("{target_fov:.1}");
+    draw_slim_slider(ui, "##override_fov", &mut target_fov, 1.0, 180.0, &readout, w, &mut anim);
 });
 ```
 
@@ -273,7 +279,7 @@ ui_bind::draw_bind_icon_trigger_with(ui, id, "FOV", &mut bind_state, opts, |ui| 
 - **Buttons (`style::ui_button`)**: `ButtonSpec` supports standard tonal buttons (`fill_idle: true`), ghost buttons (`fill_idle: false`, subtle `on_surface` state layers), primary filled buttons (`filled_primary: true`), and custom icon callbacks (`custom_icon: Some(fn_ptr)`).
 - **Accordion sections (`style::ui_collapsible`)**: `CollapsibleSection` with animated chevron, height/alpha reveal, and right-aligned header `SectionAction` buttons.
 - **Modals (`style::ui_popup`)**: `draw_modal_body_with(...)` for custom modal bodies and `draw_confirm_body(...)` for two-button confirmations.
-- **Code editor (`style::ui_code_editor`)**: `draw_code_editor` provides a viewport-culled multiline editor with line-number gutter, blinking caret, and streaming `backend::syntax::SyntaxLanguage::Lua` highlighting.
+- **Code editor (`style::ui_code_editor`)**: `draw_code_editor` provides a viewport-culled multiline editor with line-number gutter, smooth caret, built-in `SyntaxLanguage::Lua` preset, and custom streaming `backend::syntax::SyntaxTokenizer` support via `CodeEditorOptions::with_tokenizer`.
 - **Notifications (`wrapper::notifications`)**: `NotificationManager` renders animated toast stacks with severity accents (`ok`, `warn`, `danger`).
 - **Shadows (`style::shadow` / `backend::draw_util`)**: `DrawUtil::shadow(ui, min, max, rounding, ShadowStyle::subtle())` for arbitrary cards or panels.
 - **Settings controls**: `ui_boolean`, `ui_slider`, `ui_dropdown`, `ui_mode`, `ui_multibool`, `ui_colorpicker`, `ui_textfield`, `ui_divider`, `ui_tooltip`.
