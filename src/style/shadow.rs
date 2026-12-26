@@ -145,7 +145,8 @@ pub fn draw_shadow(
         0.0
     };
     let step = blur / layers as f32;
-    let thickness = (step * 1.25).max(1.0);
+    let offset_step = ox.abs().max(oy.abs()) / (layers - 1) as f32;
+    let thickness = ((step + offset_step) * 1.25).max(1.0);
     let half_t = thickness * 0.5;
     let base_rounding = if rounding.is_finite() {
         rounding.max(0.0)
@@ -176,19 +177,18 @@ pub fn draw_shadow(
             if alpha <= 0.002 {
                 continue;
             }
-            // Keep inner edge of every stroke strictly outside `[min, max]` while extending
-            // further along the offset direction so interior/borders are never overlapped.
-            let expand = spread + half_t + step * i as f32;
-            let r_min = [
-                min[0] + ox.min(0.0) - expand,
-                min[1] + oy.min(0.0) - expand,
-            ];
-            let r_max = [
-                max[0] + ox.max(0.0) + expand,
-                max[1] + oy.max(0.0) + expand,
-            ];
+            let (r_min, r_max, r) = shadow_ring_rect(
+                min,
+                max,
+                base_rounding,
+                spread,
+                half_t,
+                step,
+                [ox, oy],
+                i,
+                layers,
+            );
             if r_min[0] < r_max[0] && r_min[1] < r_max[1] {
-                let r = base_rounding + expand;
                 let col = [base_col[0], base_col[1], base_col[2], alpha];
                 dl.add_rect(r_min, r_max, col)
                     .rounding(r)
@@ -197,4 +197,89 @@ pub fn draw_shadow(
             }
         }
     });
+}
+
+/// Computes the stroke centerline rectangle and corner radius for shadow ring `i`.
+///
+/// Interpolates `[ox, oy]` linearly from `0.0` at `i = 0` to full offset at `i = layers - 1`
+/// so ring `0` hugs `[min, max]` tightly without leaving an offset gap ("chin") beneath rounded
+/// corners while progressively extending the feather along the offset direction.
+#[allow(clippy::too_many_arguments)]
+fn shadow_ring_rect(
+    min: [f32; 2],
+    max: [f32; 2],
+    base_rounding: f32,
+    spread: f32,
+    half_t: f32,
+    step: f32,
+    offset: [f32; 2],
+    i: usize,
+    layers: usize,
+) -> ([f32; 2], [f32; 2], f32) {
+    let shift_t = if layers > 1 {
+        i as f32 / (layers - 1) as f32
+    } else {
+        0.0
+    };
+    let sx = offset[0] * shift_t;
+    let sy = offset[1] * shift_t;
+    let expand = spread + half_t + step * i as f32;
+    let r_min = [min[0] + sx.min(0.0) - expand, min[1] + sy.min(0.0) - expand];
+    let r_max = [max[0] + sx.max(0.0) + expand, max[1] + sy.max(0.0) + expand];
+    let r = base_rounding + expand;
+    (r_min, r_max, r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offset_shadow_starts_flush_and_overlaps_without_chin_gap() {
+        let style = ShadowStyle::frame();
+        let min = [100.0, 100.0];
+        let max = [400.0, 300.0];
+        let layers = style.layers as usize;
+        let step = style.blur / layers as f32;
+        let offset_step = style.offset[0].abs().max(style.offset[1].abs()) / (layers - 1) as f32;
+        let thickness = ((step + offset_step) * 1.25).max(1.0);
+        let half_t = thickness * 0.5;
+
+        let (_, first_max, _) = shadow_ring_rect(
+            min,
+            max,
+            10.0,
+            0.0,
+            half_t,
+            step,
+            style.offset,
+            0,
+            layers,
+        );
+        // Inner edge of ring 0 must sit flush against max[1] (no offset gap).
+        assert!(((first_max[1] - half_t) - max[1]).abs() < 1e-4);
+
+        let mut prev_outer_bottom = first_max[1] + half_t;
+        for i in 1..layers {
+            let (_, r_max, _) = shadow_ring_rect(
+                min,
+                max,
+                10.0,
+                0.0,
+                half_t,
+                step,
+                style.offset,
+                i,
+                layers,
+            );
+            let inner_bottom = r_max[1] - half_t;
+            assert!(
+                inner_bottom <= prev_outer_bottom + 1e-4,
+                "gap detected between shadow rings {} and {}",
+                i - 1,
+                i
+            );
+            prev_outer_bottom = r_max[1] + half_t;
+        }
+    }
 }
