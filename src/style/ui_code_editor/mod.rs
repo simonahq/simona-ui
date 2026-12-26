@@ -7,7 +7,6 @@ mod render;
 
 pub use palette::{CodeEditorOptions, SyntaxPalette};
 
-use crate::backend::syntax::SyntaxLanguage;
 use crate::style::colors::SimonaTheme;
 use crate::style::metrics::{FontSet, UiMetrics};
 use crate::style::ui_textfield::CodeEditorStyle;
@@ -23,27 +22,29 @@ pub fn draw_code_editor(
     size: [f32; 2],
     fonts: &FontSet,
     theme: &SimonaTheme,
-    opts: CodeEditorOptions,
+    opts: CodeEditorOptions<'_>,
 ) -> bool {
     let m = UiMetrics::default();
     let ed_style = CodeEditorStyle::from_theme(theme);
     let syntax = SyntaxPalette::from_theme(theme);
+    let tokenizer = opts.resolved_tokenizer();
     let _id = ui.push_id_int(id);
     let _mono = fonts.push_mono_lg(ui);
 
     let line_h = ui.text_line_height().max(1.0);
-    let pad_x = 12.0 * m.scale;
-    let pad_y = 10.0 * m.scale;
+    let pad_x = m.padding();
+    let pad_y = (m.padding() * 0.85).round();
 
     let mut line_count = 0usize;
-    let mut max_line_chars = 0usize;
+    let mut max_line_cols = 0usize;
     for line in source.split('\n') {
         line_count += 1;
-        max_line_chars = max_line_chars.max(line.len());
+        let cols: usize = line.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum();
+        max_line_cols = max_line_cols.max(cols);
     }
     line_count = line_count.max(1);
 
-    let char_w = ui.calc_text_size("M")[0].max(7.0);
+    let char_w = ui.calc_text_size("M")[0].max(7.0 * m.scale);
     let (gutter_w, digit_w) = if opts.show_line_numbers {
         let mut digits = 1usize;
         let mut n = line_count;
@@ -84,8 +85,8 @@ pub fn draw_code_editor(
             let content_w = avail[0].max(view_w);
             let content_h = avail[1].max(view_h);
             let inner_h = (line_count as f32 * line_h + pad_y * 2.0).max(content_h);
-            let needed_editor_w = max_line_chars as f32 * char_w + pad_x * 4.0;
-            let editor_w = (content_w - gutter_w).max(needed_editor_w).max(120.0);
+            let needed_editor_w = max_line_cols as f32 * char_w + pad_x * 4.0;
+            let editor_w = (content_w - gutter_w).max(needed_editor_w).max(120.0 * m.scale);
 
             let scroll_y = ui.scroll_y();
             let scroll_x = ui.scroll_x();
@@ -100,7 +101,7 @@ pub fn draw_code_editor(
             // When syntax highlighting is active, keep FrameBg and Text transparent so the
             // child InputTextMultiline draw list only composites the translucent selection
             // rectangle without covering the highlighted tokens drawn on the parent list.
-            let highlight = opts.language != SyntaxLanguage::Plain;
+            let highlight = tokenizer.is_some();
             ui.set_cursor_pos([gutter_w, 0.0]);
             let frame_bg = if highlight {
                 [0.0, 0.0, 0.0, 0.0]
@@ -181,12 +182,12 @@ pub fn draw_code_editor(
             }
 
             // 3. Draw active-line highlight, syntax-highlighted tokens, and smooth caret.
-            if highlight {
+            if let Some(tok) = tokenizer {
                 render::draw_highlighted_layer(
                     ui,
                     render::HighlightContext {
                         source,
-                        language: opts.language,
+                        tokenizer: tok,
                         syntax: &syntax,
                         start,
                         gutter_w,
@@ -195,7 +196,6 @@ pub fn draw_code_editor(
                         pad_x,
                         pad_y,
                         line_h,
-                        char_w,
                         scroll_y,
                         first_vis,
                         last_vis,
@@ -213,12 +213,14 @@ pub fn draw_code_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::syntax::{SyntaxLanguage, SyntaxTokenizer};
     use crate::style::colors::SimonaTheme;
     use crate::style::metrics::load_default_fonts;
     use imgui::Context;
 
     #[test]
     fn code_editor_grows_empty_string_past_64_bytes() {
+        let _guard = crate::TEST_IMGUI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut ctx = Context::create();
         ctx.set_ini_filename(None);
         let fonts = load_default_fonts(&mut ctx, 1.0);
@@ -269,5 +271,64 @@ mod tests {
 
         assert_eq!(source, payload);
         assert!(source.len() > 64);
+    }
+
+    #[test]
+    fn highlighted_tokens_align_with_caret_on_versions_and_cyrillic() {
+        use crate::backend::syntax::{LUA_TOKENIZER, SyntaxLanguage};
+
+        let _guard = crate::TEST_IMGUI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ctx = Context::create();
+        ctx.set_ini_filename(None);
+        let fonts = load_default_fonts(&mut ctx, 1.0);
+        let theme = SimonaTheme::matte_dark();
+        theme.apply(ctx.style_mut());
+        ctx.fonts().build_rgba32_texture();
+
+        ctx.io_mut().display_size = [800.0, 600.0];
+        ctx.io_mut().delta_time = 1.0 / 60.0;
+        {
+            let ui = ctx.new_frame();
+            let _mono = fonts.push_mono_lg(ui);
+
+            let origin_x = 64.0f32;
+            for line in [
+                "0.2.0-20.2.0-2",
+                "local msg = \"привет мир 0.2.0-2\" .. \t42 -- коммент",
+            ] {
+                let mut cursor = render::LineCursor::new(origin_x);
+                let mut prev_x = origin_x;
+                let mut byte_offset = 0usize;
+                LUA_TOKENIZER.tokenize_line(line, false, &mut |tok| {
+                    let tok_start = render::resolve_token_offset(line, tok.text, byte_offset);
+                    byte_offset = (tok_start + tok.text.len()).min(line.len());
+
+                    let tok_x = cursor.advance(ui, line, tok_start, tok.text);
+                    let caret_x = (origin_x + ui.calc_text_size(&line[..tok_start])[0]).round();
+                    assert_eq!(
+                        tok_x, caret_x,
+                        "token {:?} at byte {tok_start} diverged from caret X",
+                        tok.text
+                    );
+                    assert!(tok_x >= prev_x, "token X moved backwards for {:?}", tok.text);
+                    prev_x = tok_x;
+                });
+                assert_eq!(byte_offset, line.len());
+            }
+        }
+
+        // Verify CodeEditorOptions resolves both built-in presets and custom tokenizers.
+        assert!(CodeEditorOptions::default().resolved_tokenizer().is_none());
+        assert!(
+            CodeEditorOptions {
+                language: SyntaxLanguage::Lua,
+                ..CodeEditorOptions::default()
+            }
+            .resolved_tokenizer()
+            .is_some()
+        );
+        assert!(CodeEditorOptions::with_tokenizer(&LUA_TOKENIZER).resolved_tokenizer().is_some());
+
+        let _ = ctx.render();
     }
 }

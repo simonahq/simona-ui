@@ -97,7 +97,8 @@ pub(super) fn update_caret(ui: &Ui, ctx: CaretContext<'_>) -> CaretUpdate {
             st.last_move_time = now;
 
             // Keep caret inside visible viewport when moving/typing.
-            let scroll_view_h = (ctx.view_h - 14.0 * ctx.scale).max(ctx.line_h * 2.0);
+            let sb = ui.clone_style().scrollbar_size;
+            let scroll_view_h = (ctx.view_h - sb).max(ctx.line_h * 2.0);
             let top_margin = ctx.pad_y + ctx.line_h * 0.5;
             let bot_margin = scroll_view_h - ctx.line_h * 1.5;
             if local_y < ctx.scroll_y + top_margin {
@@ -106,7 +107,7 @@ pub(super) fn update_caret(ui: &Ui, ctx: CaretContext<'_>) -> CaretUpdate {
                 ui.set_scroll_y((local_y - bot_margin).max(0.0));
             }
 
-            let scroll_view_w = (ctx.view_w - ctx.gutter_w - 20.0 * ctx.scale).max(80.0);
+            let scroll_view_w = (ctx.view_w - ctx.gutter_w - sb - ctx.pad_x).max(80.0 * ctx.scale);
             let rel_x = col_px + ctx.pad_x;
             if rel_x < ctx.scroll_x + ctx.pad_x {
                 ui.set_scroll_x((rel_x - ctx.pad_x).max(0.0));
@@ -117,7 +118,7 @@ pub(super) fn update_caret(ui: &Ui, ctx: CaretContext<'_>) -> CaretUpdate {
 
         // Interpolate in document-local space so scrolling or window motion never lags the caret.
         let dist = (local_x - st.caret_x).abs() + (local_y - st.caret_y).abs();
-        if !st.caret_initialized || !st.was_active || dist > 360.0 {
+        if !st.caret_initialized || !st.was_active || dist > 360.0 * ctx.scale {
             st.caret_x = local_x;
             st.caret_y = local_y;
             st.caret_initialized = true;
