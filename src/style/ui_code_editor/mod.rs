@@ -119,7 +119,9 @@ pub fn draw_code_editor(
             let _pad = ui.push_style_var(StyleVar::FramePadding([pad_x, pad_y]));
             let _rounding = ui.push_style_var(StyleVar::FrameRounding(0.0));
 
-            let flags = InputTextFlags::ALLOW_TAB_INPUT | InputTextFlags::NO_HORIZONTAL_SCROLL;
+            let flags = InputTextFlags::CALLBACK_RESIZE
+                | InputTextFlags::ALLOW_TAB_INPUT
+                | InputTextFlags::NO_HORIZONTAL_SCROLL;
             let mut cursor_byte: Option<usize> = None;
             changed = ui
                 .input_text_multiline("##code_input", source, [editor_w, inner_h])
@@ -206,4 +208,66 @@ pub fn draw_code_editor(
         });
 
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::style::colors::SimonaTheme;
+    use crate::style::metrics::load_default_fonts;
+    use imgui::Context;
+
+    #[test]
+    fn code_editor_grows_empty_string_past_64_bytes() {
+        let mut ctx = Context::create();
+        ctx.set_ini_filename(None);
+        let fonts = load_default_fonts(&mut ctx, 1.0);
+        let theme = SimonaTheme::matte_dark();
+        theme.apply(ctx.style_mut());
+        ctx.fonts().build_rgba32_texture();
+
+        let payload = "local function simona_resize_test(x) return x * 2 + 1234567890 end -- padded beyond 64 bytes";
+        assert!(payload.len() > 64);
+
+        let mut source = String::new();
+        let opts = CodeEditorOptions {
+            language: SyntaxLanguage::Lua,
+            ..CodeEditorOptions::default()
+        };
+
+        let render_frame = |ctx: &mut Context, source: &mut String| {
+            ctx.io_mut().display_size = [800.0, 600.0];
+            ctx.io_mut().delta_time = 1.0 / 60.0;
+            let ui = ctx.new_frame();
+            ui.window("##test_ed")
+                .position([0.0, 0.0], imgui::Condition::Always)
+                .size([700.0, 400.0], imgui::Condition::Always)
+                .flags(WindowFlags::NO_TITLE_BAR | WindowFlags::NO_MOVE | WindowFlags::NO_RESIZE)
+                .build(|| {
+                    draw_code_editor(ui, 1, source, [640.0, 320.0], &fonts, &theme, opts);
+                });
+            let _ = ctx.render();
+        };
+
+        // Frame 1: hover inside the code editor area (past the gutter).
+        ctx.io_mut().add_mouse_pos_event([200.0, 120.0]);
+        render_frame(&mut ctx, &mut source);
+
+        // Frame 2: click to activate InputTextMultiline.
+        ctx.io_mut().add_mouse_button_event(imgui::MouseButton::Left, true);
+        render_frame(&mut ctx, &mut source);
+
+        // Frame 3: release mouse button.
+        ctx.io_mut().add_mouse_button_event(imgui::MouseButton::Left, false);
+        render_frame(&mut ctx, &mut source);
+
+        // Frame 4: type > 64 ASCII characters into the initially empty String.
+        for ch in payload.chars() {
+            ctx.io_mut().add_input_character(ch);
+        }
+        render_frame(&mut ctx, &mut source);
+
+        assert_eq!(source, payload);
+        assert!(source.len() > 64);
+    }
 }
