@@ -113,6 +113,8 @@ pub struct SimonaTheme {
     pub border: [f32; 4],
     pub text_primary: [f32; 4],
     pub text_muted: [f32; 4],
+    /// Contrast-verified accent text color (`>= 4.5:1` against `surface_container_highest`).
+    pub text_accent: [f32; 4],
     pub radius: f32,
 }
 
@@ -120,7 +122,7 @@ impl SimonaTheme {
     /// Strict near-black monochrome dark palette with refined emerald default accent.
     pub const fn matte_dark() -> Self {
         let on_surface = hex(0xECECEE, 1.0);
-        let on_surface_variant = hex(0x8A8A92, 1.0);
+        let on_surface_variant = hex(0x96969F, 1.0);
         let primary = hex(DEFAULT_ACCENT_RGB, 1.0);
         let on_primary = hex(0x0B0B0C, 1.0);
         let surface_dim = hex(0x0B0B0C, 1.0);
@@ -185,6 +187,7 @@ impl SimonaTheme {
             border: outline_variant,
             text_primary: on_surface,
             text_muted: on_surface_variant,
+            text_accent: primary,
             radius: 6.0,
         }
     }
@@ -207,18 +210,32 @@ impl SimonaTheme {
             self.surface_container[2] + (primary[2] - self.surface_container[2]) * 0.18,
             1.0,
         ];
-        let on_primary_container = [
-            0.95 + (primary[0] - 0.95) * 0.22,
-            0.95 + (primary[1] - 0.95) * 0.22,
-            0.95 + (primary[2] - 0.95) * 0.22,
-            1.0,
-        ];
+        let on_primary_container = if contrast_ratio(primary_container, light_ink)
+            >= contrast_ratio(primary_container, dark_ink)
+        {
+            [
+                light_ink[0] + (primary[0] - light_ink[0]) * 0.18,
+                light_ink[1] + (primary[1] - light_ink[1]) * 0.18,
+                light_ink[2] + (primary[2] - light_ink[2]) * 0.18,
+                1.0,
+            ]
+        } else {
+            [
+                dark_ink[0] + (primary[0] - dark_ink[0]) * 0.18,
+                dark_ink[1] + (primary[1] - dark_ink[1]) * 0.18,
+                dark_ink[2] + (primary[2] - dark_ink[2]) * 0.18,
+                1.0,
+            ]
+        };
+        let text_accent =
+            ensure_contrast(primary, self.surface_container_highest, self.on_surface, 4.5);
         let soft = [primary[0], primary[1], primary[2], 0.14];
 
         self.primary = primary;
         self.on_primary = on_primary;
         self.primary_container = primary_container;
         self.on_primary_container = on_primary_container;
+        self.text_accent = text_accent;
         self.selected = soft;
         self.accent = primary;
         self.accent_soft = soft;
@@ -309,6 +326,38 @@ impl Default for SimonaTheme {
 
 pub const DEFAULT_THEME: SimonaTheme = SimonaTheme::matte_dark();
 
+/// Pulls `fg` toward `fallback_ink` via binary search until its contrast against `bg`
+/// reaches `min_ratio` (preserving hue while guaranteeing WCAG AA readability).
+fn ensure_contrast(
+    fg: [f32; 4],
+    bg: [f32; 4],
+    fallback_ink: [f32; 4],
+    min_ratio: f32,
+) -> [f32; 4] {
+    if contrast_ratio(fg, bg) >= min_ratio {
+        return fg;
+    }
+    let mut lo = 0.0f32;
+    let mut hi = 1.0f32;
+    let mut best = fallback_ink;
+    for _ in 0..16 {
+        let mid = (lo + hi) * 0.5;
+        let cand = [
+            fg[0] + (fallback_ink[0] - fg[0]) * mid,
+            fg[1] + (fallback_ink[1] - fg[1]) * mid,
+            fg[2] + (fallback_ink[2] - fg[2]) * mid,
+            fg[3],
+        ];
+        if contrast_ratio(cand, bg) >= min_ratio {
+            best = cand;
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    best
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,11 +366,16 @@ mod tests {
     fn matte_dark_meets_wcag_aa_contrast() {
         let t = SimonaTheme::matte_dark();
         let pairs = [
-            ("on_surface / surface", t.on_surface, t.surface),
+            ("text_primary / surface", t.text_primary, t.surface),
             (
-                "on_surface_variant / surface_container",
-                t.on_surface_variant,
-                t.surface_container,
+                "text_muted / surface_container_highest",
+                t.text_muted,
+                t.surface_container_highest,
+            ),
+            (
+                "text_accent / surface_container_highest",
+                t.text_accent,
+                t.surface_container_highest,
             ),
             ("on_primary / primary", t.on_primary, t.primary),
             (
@@ -359,6 +413,13 @@ mod tests {
                 "preset {} container contrast {:.2}:1 is below 4.5:1",
                 preset.name,
                 container_ratio
+            );
+            let accent_text_ratio = contrast_ratio(t.text_accent, t.surface_container_highest);
+            assert!(
+                accent_text_ratio >= 4.5,
+                "preset {} text_accent contrast {:.2}:1 is below 4.5:1",
+                preset.name,
+                accent_text_ratio
             );
         }
     }

@@ -21,14 +21,14 @@ impl SyntaxPalette {
     pub const fn from_theme(theme: &SimonaTheme) -> Self {
         let hover = theme.hover;
         Self {
-            plain: theme.on_surface,
-            keyword: theme.primary,
+            plain: theme.text_primary,
+            keyword: theme.text_accent,
             builtin: theme.warn,
             string: theme.secondary,
             number: theme.tertiary,
-            comment: theme.outline,
+            comment: theme.text_muted,
             function: theme.on_primary_container,
-            operator: theme.on_surface_variant,
+            operator: theme.text_muted,
             caret: theme.primary,
             active_line: [hover[0], hover[1], hover[2], hover[3] * 0.4],
         }

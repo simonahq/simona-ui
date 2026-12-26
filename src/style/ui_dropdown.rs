@@ -1,7 +1,64 @@
 use crate::backend::animation::AnimValue;
 use crate::style::icons::{self, IconKind};
 use crate::style::metrics::UiMetrics;
+use crate::wrapper::layout::Rect;
 use imgui::{Condition, MouseButton, StyleColor, StyleVar, Ui, WindowFlags};
+
+const MAX_VISIBLE_OPTIONS: f32 = 8.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DropdownGeometry {
+    pop_pos: [f32; 2],
+    cur_h: f32,
+    scrollable: bool,
+    open_upward: bool,
+}
+
+/// Anchors a dropdown list strictly to the control's bottom edge (or top edge when there is
+/// insufficient space below), capping height to `MAX_VISIBLE_OPTIONS` and growing cleanly away
+/// from the control edge on both directions.
+#[allow(clippy::too_many_arguments)]
+fn compute_dropdown_geometry(
+    ctrl_pos: [f32; 2],
+    ctrl_w: f32,
+    ctrl_h: f32,
+    item_count: usize,
+    opt_h: f32,
+    pad: f32,
+    gap: f32,
+    open_t: f32,
+    viewport: Rect,
+) -> DropdownGeometry {
+    let full_h = item_count as f32 * opt_h + pad * 2.0;
+    let vp_cap = (viewport.h - pad * 4.0).max(opt_h + pad * 2.0);
+    let max_list_h = (MAX_VISIBLE_OPTIONS * opt_h + pad * 2.0).min(vp_cap);
+    let target_h = full_h.min(max_list_h);
+
+    let below_y = ctrl_pos[1] + ctrl_h + gap;
+    let space_below = (viewport.y + viewport.h - below_y).max(0.0);
+    let space_above = (ctrl_pos[1] - gap - viewport.y).max(0.0);
+    let open_upward = space_below < target_h && space_above > space_below;
+
+    let avail_h = if open_upward { space_above } else { space_below };
+    let final_h = target_h.min(avail_h.max(opt_h + pad * 2.0));
+    let cur_h = (final_h * open_t).max(1.0);
+    let scrollable = full_h > final_h + 0.5;
+
+    let max_x = (viewport.x + viewport.w - ctrl_w).max(viewport.x);
+    let pop_x = ctrl_pos[0].clamp(viewport.x, max_x);
+    let pop_y = if open_upward {
+        (ctrl_pos[1] - gap - cur_h).max(viewport.y)
+    } else {
+        below_y
+    };
+
+    DropdownGeometry {
+        pop_pos: [pop_x.round(), pop_y.round()],
+        cur_h: cur_h.round().max(1.0),
+        scrollable,
+        open_upward,
+    }
+}
 
 /// Shared animated floating dropdown used by `ModeSetting` and `MultiBoolSetting`.
 #[allow(clippy::too_many_arguments)]
@@ -90,14 +147,18 @@ where
     if open_t > 0.01 && item_count > 0 {
         let opt_h = 28.0 * m.scale;
         let pad = m.half_padding();
-        let full_h = item_count as f32 * opt_h + pad * 2.0;
-        let cur_h = (full_h * open_t).max(1.0);
-        let dy = crate::wrapper::windows::shell::WindowAnimation::Dropdown
-            .offset_y(open_t, full_h, m.scale);
-        let raw_pos = [pos[0], pos[1] + row_h + 4.0 * m.scale + dy];
-        let pop_pos = crate::wrapper::layout::Rect::new(raw_pos[0], raw_pos[1], control_w, cur_h)
-            .clamp_inside(crate::wrapper::layout::Rect::from_viewport(ui))
-            .min();
+        let gap = 4.0 * m.scale;
+        let geom = compute_dropdown_geometry(
+            pos,
+            control_w,
+            row_h,
+            item_count,
+            opt_h,
+            pad,
+            gap,
+            open_t,
+            Rect::from_viewport(ui),
+        );
 
         let _alpha = ui.push_style_var(StyleVar::Alpha(open_t));
         let _ra = crate::style::colors::push_render_alpha(open_t);
@@ -108,8 +169,10 @@ where
             | WindowFlags::NO_RESIZE
             | WindowFlags::NO_MOVE
             | WindowFlags::NO_COLLAPSE
-            | WindowFlags::NO_SCROLLBAR
             | WindowFlags::NO_SAVED_SETTINGS;
+        if !geom.scrollable {
+            flags |= WindowFlags::NO_SCROLLBAR;
+        }
         if !*open {
             flags |= WindowFlags::NO_INPUTS | WindowFlags::NO_FOCUS_ON_APPEARING;
         }
@@ -125,8 +188,8 @@ where
 
         let mut popup_hovered = false;
         ui.window(pop_id)
-            .position(pop_pos, Condition::Always)
-            .size([control_w, cur_h], Condition::Always)
+            .position(geom.pop_pos, Condition::Always)
+            .size([control_w, geom.cur_h], Condition::Always)
             .focused(*open)
             .flags(flags)
             .build(|| {
@@ -134,7 +197,7 @@ where
                     imgui::WindowHoveredFlags::ALLOW_WHEN_BLOCKED_BY_ACTIVE_ITEM
                         | imgui::WindowHoveredFlags::ROOT_AND_CHILD_WINDOWS,
                 );
-                let item_w = control_w - pad * 2.0;
+                let item_w = ui.content_region_avail()[0].max(control_w - pad * 2.0);
                 for idx in 0..item_count {
                     let _opt_id = ui.push_id_usize(idx);
                     ui.set_cursor_pos([pad, pad + idx as f32 * opt_h]);
@@ -203,6 +266,37 @@ where
         }
     }
 
-    ui.set_cursor_pos([start[0], start[1] + m.row_step()]);
+    ui.set_cursor_pos([start[0], start[1] + row_h]);
+    ui.dummy([0.0, 0.0]);
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_dropdown_caps_height_enables_scroll_and_stays_anchored() {
+        let vp = Rect::new(0.0, 0.0, 1000.0, 600.0);
+        let opt_h = 28.0;
+        let pad = 6.0;
+        let gap = 4.0;
+
+        // Control near top: opens downward, anchored strictly to ctrl bottom on every open_t.
+        for t in [0.15, 0.5, 1.0] {
+            let g = compute_dropdown_geometry([200.0, 100.0], 180.0, 30.0, 25, opt_h, pad, gap, t, vp);
+            assert!(!g.open_upward);
+            assert!(g.scrollable);
+            assert_eq!(g.pop_pos[1], 134.0);
+            assert!(g.cur_h <= MAX_VISIBLE_OPTIONS * opt_h + pad * 2.0 + 1.0);
+        }
+
+        // Control near bottom: opens upward, growing strictly upward from ctrl top edge.
+        for t in [0.15, 0.5, 1.0] {
+            let g = compute_dropdown_geometry([200.0, 520.0], 180.0, 30.0, 25, opt_h, pad, gap, t, vp);
+            assert!(g.open_upward);
+            assert!(g.scrollable);
+            assert!(((g.pop_pos[1] + g.cur_h) - (520.0 - gap)).abs() <= 1.0);
+        }
+    }
 }

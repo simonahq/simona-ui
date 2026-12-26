@@ -22,7 +22,8 @@ pub fn draw(ui: &Ui, setting: &mut TextFieldSetting) -> bool {
     let _w = ui.push_item_width(control_w);
     let changed = ui.input_text("##tf", &mut setting.value).build();
 
-    ui.set_cursor_pos([start[0], start[1] + m.row_step()]);
+    ui.set_cursor_pos([start[0], start[1] + row_h]);
+    ui.dummy([0.0, 0.0]);
     changed
 }
 

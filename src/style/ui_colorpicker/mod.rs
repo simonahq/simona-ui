@@ -75,7 +75,8 @@ pub fn draw(ui: &Ui, setting: &mut ColorSetting) -> bool {
         false
     };
 
-    ui.set_cursor_pos([start[0], start[1] + m.row_step()]);
+    ui.set_cursor_pos([start[0], start[1] + row_h]);
+    ui.dummy([0.0, 0.0]);
     changed
 }
 

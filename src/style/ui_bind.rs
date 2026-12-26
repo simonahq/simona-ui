@@ -296,7 +296,8 @@ pub fn draw(ui: &Ui, setting: &mut BindSetting) -> bool {
     ui.set_cursor_pos([right_x, start[1] + (row_h - icon_s) * 0.5]);
     let edited = draw_bind_icon_trigger(ui, setting.element.id.0, &setting.label, &mut setting.state);
 
-    ui.set_cursor_pos([start[0], start[1] + m.row_step()]);
+    ui.set_cursor_pos([start[0], start[1] + row_h]);
+    ui.dummy([0.0, 0.0]);
     polled || edited
 }
 
