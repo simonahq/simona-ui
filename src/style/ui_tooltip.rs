@@ -34,16 +34,36 @@ impl HoverTooltip {
 
         let m = UiMetrics::default();
         let mp = ui.io().mouse_pos;
+        let pad_x = m.padding() * 1.2;
+        let pad_y = m.half_padding() * 1.4;
+        let text_sz = ui.calc_text_size(&self.text);
+        let tip_w = text_sz[0] + pad_x * 2.0;
+        let tip_h = text_sz[1] + pad_y * 2.0;
+        let viewport = crate::wrapper::layout::Rect::from_viewport(ui);
+        let tip_rect = crate::wrapper::layout::Rect::new(
+            mp[0] + 12.0 * m.scale,
+            mp[1] + 14.0 * m.scale,
+            tip_w,
+            tip_h,
+        )
+        .clamp_inside(viewport);
+
         let _alpha = ui.push_style_var(StyleVar::Alpha(alpha));
         let _ra = crate::style::colors::push_render_alpha(alpha);
-        let _pad = ui.push_style_var(StyleVar::WindowPadding([
-            m.padding() * 1.2,
-            m.half_padding() * 1.4,
-        ]));
+        let _pad = ui.push_style_var(StyleVar::WindowPadding([pad_x, pad_y]));
         let _bg = ui.push_style_color(StyleColor::WindowBg, ui.style_color(StyleColor::PopupBg));
 
-        ui.window(format!("##simona_tip_{id_salt}"))
-            .position([mp[0] + 12.0 * m.scale, mp[1] + 14.0 * m.scale], Condition::Always)
+        let mut id_buf = [0u8; 40];
+        let win_id = {
+            use std::io::Write;
+            let mut cursor = std::io::Cursor::new(&mut id_buf[..]);
+            let _ = write!(cursor, "##simona_tip_{id_salt}");
+            let len = cursor.position() as usize;
+            std::str::from_utf8(&id_buf[..len]).unwrap_or("##simona_tip")
+        };
+
+        ui.window(win_id)
+            .position(tip_rect.min(), Condition::Always)
             .flags(
                 WindowFlags::NO_TITLE_BAR
                     | WindowFlags::NO_RESIZE

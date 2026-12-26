@@ -115,10 +115,18 @@ pub(crate) fn draw_atlas_mark(ui: &Ui, pos: [f32; 2], size: f32, color: [f32; 4]
 
 /// Smoothly rotating dropdown chevron (`open_t`: 0.0 down -> 1.0 up).
 pub fn draw_chevron(ui: &Ui, center: [f32; 2], size: f32, open_t: f32, color: [f32; 4]) {
+    if !(size > 0.0 && size.is_finite()) {
+        return;
+    }
+    let t_clamped = if open_t.is_finite() {
+        open_t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let color = crate::style::colors::apply_alpha(color);
     let dl = ui.get_window_draw_list();
     let half = size * 0.32;
-    let dy = size * 0.16 * (1.0 - 2.0 * open_t.clamp(0.0, 1.0));
+    let dy = size * 0.16 * (1.0 - 2.0 * t_clamped);
     let t = (size * 0.12).max(1.4);
     dl.add_line(
         [center[0] - half, center[1] - dy],

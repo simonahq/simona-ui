@@ -87,22 +87,20 @@ impl Widget for Board {
                     let mut row = 0usize;
 
                     for item in &mut self.items {
-                        if let Some(max_c) = col_limit {
-                            if row >= max_c {
+                        if let Some(max_c) = col_limit
+                            && row >= max_c {
                                 break;
                             }
-                        }
                         if col > 0 {
                             ui.same_line();
                         }
                         item.draw(ui);
                         col += 1;
-                        if let Some(max_r) = row_limit {
-                            if col >= max_r {
+                        if let Some(max_r) = row_limit
+                            && col >= max_r {
                                 col = 0;
                                 row += 1;
                             }
-                        }
                     }
                 }
                 BoardDirection::Vertical => {
@@ -120,13 +118,11 @@ impl Widget for Board {
                         return;
                     }
 
-                    let mut cols = self.items.chunks_mut(per_col);
-                    let mut col_idx = 0usize;
-                    while let Some(chunk) = cols.next() {
-                        if let Some(max_r) = row_limit {
-                            if col_idx >= max_r {
-                                break;
-                            }
+                    for (col_idx, chunk) in self.items.chunks_mut(per_col).enumerate() {
+                        if let Some(max_r) = row_limit
+                            && col_idx >= max_r
+                        {
+                            break;
                         }
                         if col_idx > 0 {
                             ui.same_line();
@@ -136,7 +132,6 @@ impl Widget for Board {
                             item.draw(ui);
                         }
                         group.end();
-                        col_idx += 1;
                     }
                 }
             }

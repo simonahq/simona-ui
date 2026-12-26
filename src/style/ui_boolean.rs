@@ -10,12 +10,11 @@ pub fn draw(ui: &Ui, setting: &mut BoolSetting) -> bool {
     let m = UiMetrics::default();
     let mut changed = false;
 
-    if let Some(bind) = &mut setting.bind {
-        if bind.poll(ui) {
+    if let Some(bind) = &mut setting.bind
+        && bind.poll(ui) {
             setting.value = bind.active;
             changed = true;
         }
-    }
 
     setting.anim.set_target(if setting.value { 1.0 } else { 0.0 });
     let t = setting.anim.update(ui.io().delta_time);

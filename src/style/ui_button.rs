@@ -161,13 +161,12 @@ pub fn draw_button(
         ContentAlign::End => pos[0] + w - pad - content_w,
     };
 
-    if let Some(label) = spec.label {
-        if !label.is_empty() {
+    if let Some(label) = spec.label
+        && !label.is_empty() {
             let tx = content_x + if has_icon { icon_s + gap } else { 0.0 };
             let ty = pos[1] + (h - text_size[1]) * 0.5;
             dl.add_text([tx, ty], fg, label);
         }
-    }
     drop(dl);
 
     if let Some(kind) = spec.icon {
@@ -214,11 +213,10 @@ pub fn draw(ui: &Ui, setting: &mut ButtonSetting) -> bool {
     spec.label = Some(&setting.label);
     let resp = draw_button(ui, spec, &mut setting.hover_anim, None);
 
-    if resp.clicked {
-        if let Some(action) = &mut setting.on_click {
+    if resp.clicked
+        && let Some(action) = &mut setting.on_click {
             action();
         }
-    }
     resp.clicked
 }
 

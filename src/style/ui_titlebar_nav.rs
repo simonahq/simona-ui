@@ -2,7 +2,7 @@ use crate::backend::animation::{AnimValue, lerp_color};
 use crate::style::{
     colors::{active_theme, apply_alpha},
     icons::{self, IconKind},
-    metrics::ui_scale,
+    metrics::UiMetrics,
 };
 use imgui::Ui;
 
@@ -28,16 +28,17 @@ pub fn draw_titlebar_nav(
     if items.is_empty() {
         return (None, [center_x, center_x]);
     }
-    let scale = ui_scale();
+    let m = UiMetrics::default();
+    let scale = m.scale;
     let theme = active_theme();
-    let item_w = (44.0 * scale).round();
-    let gap = (4.0 * scale).round();
+    let item_w = (m.row_h() * 1.45).round();
+    let gap = m.half_padding().round();
     let total_w = items.len() as f32 * item_w + (items.len().saturating_sub(1)) as f32 * gap;
     let start_x = (center_x - total_w * 0.5).round();
-    let icon_sz = (16.0 * scale).round();
-    let indicator_w = (24.0 * scale).round();
+    let icon_sz = (bar_h * 0.44).clamp(13.0 * scale, 18.0 * scale).round();
+    let indicator_w = (item_w * 0.55).round();
     let indicator_h = (2.0 * scale).max(2.0);
-    let hover_rounding = (6.0 * scale).round();
+    let hover_rounding = m.rounding_for(bar_h, false);
 
     let idle_col = [
         theme.on_surface_variant[0],

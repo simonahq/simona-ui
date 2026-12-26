@@ -202,19 +202,30 @@ impl ColorSetting {
 }
 
 pub fn format_hex(c: [f32; 4], with_alpha: bool) -> String {
+    let mut out = String::with_capacity(if with_alpha { 9 } else { 7 });
+    write_hex_into(&mut out, c, with_alpha);
+    out
+}
+
+pub fn write_hex_into(out: &mut String, c: [f32; 4], with_alpha: bool) {
+    use std::fmt::Write;
+    out.clear();
     let r = (c[0].clamp(0.0, 1.0) * 255.0).round() as u8;
     let g = (c[1].clamp(0.0, 1.0) * 255.0).round() as u8;
     let b = (c[2].clamp(0.0, 1.0) * 255.0).round() as u8;
     if with_alpha {
         let a = (c[3].clamp(0.0, 1.0) * 255.0).round() as u8;
-        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+        let _ = write!(out, "#{r:02X}{g:02X}{b:02X}{a:02X}");
     } else {
-        format!("#{r:02X}{g:02X}{b:02X}")
+        let _ = write!(out, "#{r:02X}{g:02X}{b:02X}");
     }
 }
 
 pub fn parse_hex(s: &str, with_alpha: bool) -> Option<[f32; 4]> {
     let h = s.trim().trim_start_matches('#');
+    if !h.is_ascii() {
+        return None;
+    }
     if h.len() == 6 {
         let r = u8::from_str_radix(&h[0..2], 16).ok()? as f32 / 255.0;
         let g = u8::from_str_radix(&h[2..4], 16).ok()? as f32 / 255.0;

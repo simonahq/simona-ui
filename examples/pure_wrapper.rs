@@ -231,8 +231,8 @@ impl PureMenu {
                 *burger_tab = Some(idx);
                 burger.open(ui);
             }
-            if let Some(act) = burger.draw_popup(ui) {
-                if let Some(idx) = *burger_tab {
+            if let Some(act) = burger.draw_popup(ui)
+                && let Some(idx) = *burger_tab {
                     match act {
                         0 => nav.move_up(idx),
                         1 => nav.move_down(idx),
@@ -240,7 +240,6 @@ impl PureMenu {
                         _ => {}
                     }
                 }
-            }
         });
 
         if let Some(title) = open_settings {
@@ -267,8 +266,8 @@ impl PureMenu {
             self.settings_win = Some(sw);
         }
 
-        if let Some(i) = open_bind {
-            if let Some(card) = self.combat_cards.get(i) {
+        if let Some(i) = open_bind
+            && let Some(card) = self.combat_cards.get(i) {
                 let pos = spawn_at_cursor(ui, DEFAULT_POPUP_WIDTH, 130.0);
                 self.bind_win = Some((
                     i,
@@ -280,14 +279,12 @@ impl PureMenu {
                     ),
                 ));
             }
-        }
 
         let bind_open = self.bind_win.is_some();
-        if let Some(sw) = &mut self.settings_win {
-            if !sw.draw_window(ui, Some(title_font), bind_open) {
+        if let Some(sw) = &mut self.settings_win
+            && !sw.draw_window(ui, Some(title_font), bind_open) {
                 self.settings_win = None;
             }
-        }
         if let Some((idx, bw)) = &mut self.bind_win {
             let alive = bw.draw_window(ui);
             if let Some(card) = self.combat_cards.get_mut(*idx) {
@@ -306,7 +303,7 @@ fn save_ppm(path: &str, width: u32, height: u32, rgba: &[u8]) {
     let stride = (width as usize) * 4;
     for y in (0..height as usize).rev() {
         let row = &rgba[y * stride..(y + 1) * stride];
-        for px in row.chunks_exact(4) {
+        for px in row.as_chunks::<4>().0 {
             f.write_all(&px[0..3]).unwrap();
         }
     }

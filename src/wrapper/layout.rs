@@ -422,13 +422,13 @@ mod tests {
     #[test]
     fn attach_to_element_with_gap_and_clamp() {
         let target = Element::new(ElementId(1), 100.0, 50.0, 80.0, 40.0);
-        let attached = Placement::attach_to(&target, [60.0, 20.0], AttachSide::Right)
+        let attached = Placement::attach_to(target, [60.0, 20.0], AttachSide::Right)
             .cross(CrossAlign::Center)
             .gap(8.0)
             .resolve();
         assert_eq!(attached, Rect::new(188.0, 60.0, 60.0, 20.0));
 
-        let clamped = Placement::attach_to(&target, [60.0, 20.0], AttachSide::Right)
+        let clamped = Placement::attach_to(target, [60.0, 20.0], AttachSide::Right)
             .gap(8.0)
             .clamp_to(Rect::new(0.0, 0.0, 220.0, 200.0))
             .resolve();

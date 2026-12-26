@@ -3,7 +3,7 @@
 use crate::backend::animation::AnimValue;
 use crate::style::{
     colors::active_theme,
-    metrics::ui_scale,
+    metrics::UiMetrics,
     ui_button::{ButtonSpec, ContentAlign, draw_button},
     ui_divider,
 };
@@ -34,31 +34,32 @@ pub fn draw_modal_body_with(
     cancel_hover: &mut AnimValue,
     body: impl FnOnce(&Ui),
 ) -> ConfirmAction {
-    let scale = ui_scale();
+    let m = UiMetrics::default();
     let theme = active_theme();
     ui.text_colored(theme.on_surface, title);
-    ui.dummy([0.0, 4.0 * scale]);
+    ui.dummy([0.0, m.half_padding()]);
     ui_divider::draw(ui);
-    ui.dummy([0.0, 8.0 * scale]);
+    ui.dummy([0.0, m.padding()]);
     body(ui);
-    ui.dummy([0.0, 12.0 * scale]);
+    ui.dummy([0.0, m.medium_padding()]);
 
-    let btn_h = (32.0 * scale).round();
-    let confirm_w = (ui.calc_text_size(confirm_label)[0] + 28.0 * scale).max(88.0 * scale);
-    let cancel_w = (ui.calc_text_size(cancel_label)[0] + 28.0 * scale).max(82.0 * scale);
-    let gap = (8.0 * scale).round();
+    let btn_h = m.row_h().round();
+    let confirm_w = (ui.calc_text_size(confirm_label)[0] + m.padding() * 3.5).max(m.row_h() * 2.9);
+    let cancel_w = (ui.calc_text_size(cancel_label)[0] + m.padding() * 3.5).max(m.row_h() * 2.7);
+    let gap = m.padding().round();
     let right_edge = ui.window_content_region_max()[0];
     ui.set_cursor_pos([
         (right_edge - confirm_w - cancel_w - gap).max(0.0),
         ui.cursor_pos()[1],
     ]);
 
+    let mut result = ConfirmAction::None;
     let mut cancel_spec = ButtonSpec::new("##popup_cancel", [cancel_w, btn_h]);
     cancel_spec.label = Some(cancel_label);
     cancel_spec.align = ContentAlign::Center;
     cancel_spec.fill_idle = true;
     if draw_button(ui, cancel_spec, cancel_hover, None).clicked {
-        return ConfirmAction::Cancel;
+        result = ConfirmAction::Cancel;
     }
 
     ui.same_line_with_spacing(0.0, gap);
@@ -67,10 +68,10 @@ pub fn draw_modal_body_with(
     confirm_spec.align = ContentAlign::Center;
     confirm_spec.filled_primary = true;
     if draw_button(ui, confirm_spec, confirm_hover, None).clicked {
-        return ConfirmAction::Confirm;
+        result = ConfirmAction::Confirm;
     }
 
-    ConfirmAction::None
+    result
 }
 
 /// Draws a unified modal header, description, divider, and right-aligned Cancel / Confirm buttons.

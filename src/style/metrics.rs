@@ -11,7 +11,12 @@ static GLOBAL_UI_SCALE_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 
 /// Sets the global UI scale factor used by `UiMetrics::default()`.
 pub fn set_ui_scale(scale: f32) {
-    GLOBAL_UI_SCALE_BITS.store(scale.clamp(0.5, 3.0).to_bits(), Ordering::Relaxed);
+    let safe = if scale.is_finite() {
+        scale.clamp(0.5, 3.0)
+    } else {
+        1.0
+    };
+    GLOBAL_UI_SCALE_BITS.store(safe.to_bits(), Ordering::Relaxed);
 }
 
 #[inline]

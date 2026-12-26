@@ -7,7 +7,6 @@ use crate::wrapper::element::{Element, Widget};
 use crate::wrapper::windows::header::{self, DEFAULT_POPUP_WIDTH, POPUP_PAD_X};
 use crate::wrapper::windows::shell::spawn_at_cursor;
 use imgui::{StyleColor, Ui};
-use std::borrow::Cow;
 
 /// Configurable layout and text options for `BindWindow` / bind popups.
 #[derive(Debug, Clone, Copy)]
@@ -163,7 +162,12 @@ pub fn draw_bind_window_body_with(
     extra_body: impl FnOnce(&Ui),
 ) -> (bool, bool) {
     let _id = ui.push_id_int(id_salt as i32);
-    let mut changed = if state.listening { state.poll(ui) } else { false };
+    let was_listening = state.listening;
+    let prev_key = state.key;
+    let mut changed = if was_listening { state.poll(ui) } else { false };
+    if was_listening && !state.listening && state.key != prev_key {
+        changed = true;
+    }
     let mut close_requested = false;
     let m = UiMetrics::default();
     let w = ui
@@ -190,13 +194,14 @@ pub fn draw_bind_window_body_with(
     let gap = if has_key { m.half_padding() } else { 0.0 };
     let key_btn_w = w - clear_w - gap;
 
+    let mut label_buf = [0u8; 32];
     let key_text = if state.listening {
-        Cow::Borrowed(opts.prompt_text)
+        opts.prompt_text
     } else {
-        state.label()
+        state.format_label(&mut label_buf)
     };
     let mut key_spec = ButtonSpec::new("##bind_listen", [key_btn_w, btn_h]);
-    key_spec.label = Some(&key_text);
+    key_spec.label = Some(key_text);
     key_spec.selected = state.listening;
     if draw_button(ui, key_spec, &mut state.anims.key_hover, Some(&mut state.anims.key_sel)).clicked {
         state.start_listening();

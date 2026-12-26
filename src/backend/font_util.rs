@@ -2,7 +2,7 @@
 
 use crate::style::{
     colors::{active_theme, apply_alpha},
-    metrics::ui_scale,
+    metrics::UiMetrics,
 };
 use imgui::Ui;
 
@@ -52,7 +52,7 @@ impl FontUtil {
     ) -> f32 {
         let theme = active_theme();
         let line_h = ui.text_line_height();
-        let gap = (2.0 * ui_scale()).round();
+        let gap = (UiMetrics::default().half_padding() * 0.5).round();
         Self::text(ui, pos, theme.on_surface, title);
         if let Some(desc) = description {
             Self::text(

@@ -151,6 +151,7 @@ impl WindowShell {
     /// Uses `StyleColor::PopupBg` so nested calls inside transparent child regions retain an opaque surface.
     ///
     /// `body(ui)` returns `close_requested: bool` (`true` requests closing the window; `false` keeps it open).
+    #[allow(clippy::too_many_arguments)]
     pub fn draw<F>(
         &mut self,
         ui: &Ui,
@@ -205,7 +206,7 @@ impl WindowShell {
         }
         if let Some(p) = self.anchor_pos {
             let dy = self.animation.offset_y(alpha, self.last_height, m.scale);
-            let cond = if dy.abs() > 0.01 {
+            let cond = if self.just_opened || dy.abs() > 0.01 {
                 Condition::Always
             } else {
                 Condition::FirstUseEver
@@ -252,7 +253,6 @@ impl WindowShell {
             }
             if self.close_on_outside_click
                 && !hovered_any
-                && !ui.is_any_item_hovered()
                 && !ui.is_any_item_active()
                 && alpha > 0.5
                 && ui.is_mouse_clicked(MouseButton::Left)

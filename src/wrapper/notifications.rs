@@ -3,7 +3,7 @@
 use crate::backend::animation::AnimValue;
 use crate::style::{
     colors::{active_theme, apply_alpha, push_render_alpha},
-    metrics::ui_scale,
+    metrics::UiMetrics,
 };
 use imgui::Ui;
 use std::collections::VecDeque;
@@ -95,7 +95,8 @@ impl NotificationManager {
             return;
         }
         let dt = ui.io().delta_time.clamp(0.0, 0.05);
-        let scale = ui_scale();
+        let m = UiMetrics::default();
+        let scale = m.scale;
         let theme = active_theme();
         let display = ui.io().display_size;
         let toast_w = (300.0 * scale).min((display[0] - 24.0 * scale).max(180.0));

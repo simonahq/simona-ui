@@ -8,8 +8,7 @@ pub fn draw(ui: &Ui, setting: &mut ModeSetting) -> bool {
     let preview = setting
         .options
         .get(setting.selected)
-        .cloned()
-        .unwrap_or_default();
+        .map_or("", String::as_str);
     let count = setting.options.len();
     let selected = &mut setting.selected;
     let options = &setting.options;
@@ -18,7 +17,7 @@ pub fn draw(ui: &Ui, setting: &mut ModeSetting) -> bool {
         ui,
         setting.element.id.0,
         &setting.label,
-        &preview,
+        preview,
         0.48,
         &mut setting.open,
         &mut setting.open_anim,
@@ -27,7 +26,7 @@ pub fn draw(ui: &Ui, setting: &mut ModeSetting) -> bool {
             if clicked {
                 *selected = idx;
             }
-            (options[idx].clone(), *selected == idx, true)
+            (options[idx].as_str(), *selected == idx, true)
         },
     )
 }

@@ -153,7 +153,7 @@ impl BindState {
         let prev = self.active;
         match self.mode {
             BindMode::Toggle => {
-                if ui.is_key_pressed(k) {
+                if ui.is_key_pressed_no_repeat(k) {
                     self.active = !self.active;
                 }
             }
@@ -171,6 +171,23 @@ impl BindState {
         match self.key {
             Some(k) => Cow::Owned(format!("[{k:?}]")),
             None => Cow::Borrowed("[None]"),
+        }
+    }
+
+    /// Zero-allocation stack formatter for the bound key label.
+    pub fn format_label<'a>(&self, buf: &'a mut [u8; 32]) -> &'a str {
+        if self.listening {
+            return "[...]";
+        }
+        match self.key {
+            Some(k) => {
+                use std::io::Write;
+                let mut cursor = std::io::Cursor::new(&mut buf[..]);
+                let _ = write!(cursor, "[{k:?}]");
+                let len = cursor.position() as usize;
+                std::str::from_utf8(&buf[..len]).unwrap_or("[?]")
+            }
+            None => "[None]",
         }
     }
 }

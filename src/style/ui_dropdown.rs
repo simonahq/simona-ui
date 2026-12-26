@@ -4,7 +4,8 @@ use crate::style::metrics::UiMetrics;
 use imgui::{Condition, MouseButton, StyleColor, StyleVar, Ui, WindowFlags};
 
 /// Shared animated floating dropdown used by `ModeSetting` and `MultiBoolSetting`.
-pub fn draw_dropdown<F>(
+#[allow(clippy::too_many_arguments)]
+pub fn draw_dropdown<F, S>(
     ui: &Ui,
     id_salt: u64,
     label: &str,
@@ -16,7 +17,8 @@ pub fn draw_dropdown<F>(
     mut on_item: F,
 ) -> bool
 where
-    F: FnMut(usize, bool) -> (String, bool, bool),
+    F: FnMut(usize, bool) -> (S, bool, bool),
+    S: AsRef<str>,
 {
     let m = UiMetrics::default();
     let row_h = m.row_h();
@@ -33,7 +35,8 @@ where
     ui.set_cursor_pos([ctrl_x, start[1]]);
     let pos = ui.cursor_screen_pos();
 
-    let btn_clicked = ui.invisible_button(format!("##dd_btn_{id_salt}"), [control_w, row_h]);
+    let _dd_id = ui.push_id_usize(id_salt as usize);
+    let btn_clicked = ui.invisible_button("##dd_btn", [control_w, row_h]);
     let btn_hovered = ui.is_item_hovered();
     if btn_clicked {
         *open = !*open;
@@ -64,7 +67,7 @@ where
         .filled(true)
         .build();
     let clip_max = [pos[0] + control_w - m.medium_padding() * 1.9, pos[1] + row_h];
-    dl.with_clip_rect(pos, clip_max, || {
+    dl.with_clip_rect_intersect(pos, clip_max, || {
         dl.add_text(
             [pos[0] + m.medium_padding(), pos[1] + (row_h - text_h) * 0.5],
             text_col,
@@ -91,7 +94,10 @@ where
         let cur_h = (full_h * open_t).max(1.0);
         let dy = crate::wrapper::windows::shell::WindowAnimation::Dropdown
             .offset_y(open_t, full_h, m.scale);
-        let pop_pos = [pos[0], pos[1] + row_h + 4.0 * m.scale + dy];
+        let raw_pos = [pos[0], pos[1] + row_h + 4.0 * m.scale + dy];
+        let pop_pos = crate::wrapper::layout::Rect::new(raw_pos[0], raw_pos[1], control_w, cur_h)
+            .clamp_inside(crate::wrapper::layout::Rect::from_viewport(ui))
+            .min();
 
         let _alpha = ui.push_style_var(StyleVar::Alpha(open_t));
         let _ra = crate::style::colors::push_render_alpha(open_t);
@@ -108,11 +114,20 @@ where
             flags |= WindowFlags::NO_INPUTS | WindowFlags::NO_FOCUS_ON_APPEARING;
         }
 
+        let mut pop_id_buf = [0u8; 40];
+        let pop_id = {
+            use std::io::Write;
+            let mut cursor = std::io::Cursor::new(&mut pop_id_buf[..]);
+            let _ = write!(cursor, "##dd_pop_{id_salt}");
+            let len = cursor.position() as usize;
+            std::str::from_utf8(&pop_id_buf[..len]).unwrap_or("##dd_pop")
+        };
+
         let mut popup_hovered = false;
-        ui.window(format!("##dd_pop_{id_salt}"))
+        ui.window(pop_id)
             .position(pop_pos, Condition::Always)
             .size([control_w, cur_h], Condition::Always)
-            .focused(true)
+            .focused(*open)
             .flags(flags)
             .build(|| {
                 popup_hovered = ui.is_window_hovered_with_flags(
@@ -121,12 +136,10 @@ where
                 );
                 let item_w = control_w - pad * 2.0;
                 for idx in 0..item_count {
+                    let _opt_id = ui.push_id_usize(idx);
                     ui.set_cursor_pos([pad, pad + idx as f32 * opt_h]);
                     let item_pos = ui.cursor_screen_pos();
-                    let clicked = ui.invisible_button(
-                        format!("##dd_opt_{id_salt}_{idx}"),
-                        [item_w, opt_h],
-                    );
+                    let clicked = ui.invisible_button("##dd_opt", [item_w, opt_h]);
                     let hov = ui.is_item_hovered();
                     let (item_text, selected, close_after) = on_item(idx, clicked);
                     if clicked {
@@ -164,7 +177,7 @@ where
                     dl.add_text(
                         [item_pos[0] + m.padding(), item_pos[1] + (opt_h - text_h) * 0.5],
                         fg,
-                        &item_text,
+                        item_text.as_ref(),
                     );
                     drop(dl);
                     if selected {

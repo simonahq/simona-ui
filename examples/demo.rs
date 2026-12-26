@@ -332,8 +332,8 @@ impl DemoState {
             self.nav_burger.open(ui);
         }
 
-        if let Some(action_idx) = self.nav_burger.draw_popup(ui) {
-            if let Some(tab_idx) = self.burger_target_tab {
+        if let Some(action_idx) = self.nav_burger.draw_popup(ui)
+            && let Some(tab_idx) = self.burger_target_tab {
                 match action_idx {
                     0 => self.nav.move_up(tab_idx),
                     1 => self.nav.move_down(tab_idx),
@@ -349,7 +349,6 @@ impl DemoState {
                     _ => {}
                 }
             }
-        }
 
         if let Some(title) = open_settings_title {
             let pos = spawn_at_cursor(ui, DEFAULT_POPUP_WIDTH, 190.0);
@@ -398,11 +397,10 @@ impl DemoState {
             }
         }
 
-        if let Some(sw) = &mut self.settings_popup {
-            if !sw.draw_window(ui, Some(fonts.title), bind_open) {
+        if let Some(sw) = &mut self.settings_popup
+            && !sw.draw_window(ui, Some(fonts.title), bind_open) {
                 self.settings_popup = None;
             }
-        }
 
         if let Some((idx, bw)) = &mut self.bind_popup {
             let alive = bw.draw_window(ui);
@@ -422,7 +420,7 @@ fn save_ppm(path: &str, width: u32, height: u32, rgba: &[u8]) {
     let stride = (width as usize) * 4;
     for y in (0..height as usize).rev() {
         let row = &rgba[y * stride..(y + 1) * stride];
-        for px in row.chunks_exact(4) {
+        for px in row.as_chunks::<4>().0 {
             f.write_all(&px[0..3]).unwrap();
         }
     }

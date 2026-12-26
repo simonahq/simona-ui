@@ -166,7 +166,7 @@ impl CollapsibleSection {
             let cur_h = if self.content_height > 0.0 {
                 (self.content_height * open_t).max(1.0)
             } else {
-                0.0
+                1.0
             };
 
             let _alpha = ui.push_style_var(StyleVar::Alpha(open_t));

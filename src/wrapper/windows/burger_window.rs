@@ -82,20 +82,20 @@ impl BurgerWindow {
         let row_h = 30.0 * m.scale;
         let pad = m.padding();
 
-        let icon_slot = 26.0 * m.scale;
-        let max_text_w = self
-            .items
-            .iter()
-            .map(|it| ui.calc_text_size(&it.label)[0])
-            .fold(0.0f32, f32::max);
-        let width = (max_text_w + icon_slot + pad * 2.0).max(self.min_width * m.scale);
-
         let alpha = self.open_anim.update(ui.io().delta_time).clamp(0.0, 1.0);
         let _alpha = ui.push_style_var(StyleVar::Alpha(alpha));
         let _ra = push_render_alpha(alpha);
         let _pad = ui.push_style_var(StyleVar::WindowPadding([pad, pad]));
 
         ui.popup(&self.popup_id, || {
+            let icon_slot = 26.0 * m.scale;
+            let max_text_w = self
+                .items
+                .iter()
+                .map(|it| ui.calc_text_size(&it.label)[0])
+                .fold(0.0f32, f32::max);
+            let width = (max_text_w + icon_slot + pad * 2.0).max(self.min_width * m.scale);
+
             let _id = ui.push_id_int(self.element.id.0 as i32);
             for (idx, item) in self.items.iter_mut().enumerate() {
                 let _item_id = ui.push_id_int(idx as i32);

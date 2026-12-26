@@ -177,11 +177,10 @@ impl TitlebarController {
             }
             x += btn + m.half_padding();
         }
-        if b.closable {
-            if draw_btn(ui, "##tb_close", x, start[1], IconKind::Close, &mut self.btn_hovers[2]) {
+        if b.closable
+            && draw_btn(ui, "##tb_close", x, start[1], IconKind::Close, &mut self.btn_hovers[2]) {
                 action = TitlebarAction::Close;
             }
-        }
 
         ui.set_cursor_pos([start[0], start[1] + btn]);
         self.last_action = action;
