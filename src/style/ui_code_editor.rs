@@ -143,7 +143,7 @@ pub fn draw_code_editor(
     };
     let radius = theme.radius * m.scale;
 
-    let _outer_bg = ui.push_style_color(StyleColor::ChildBg, ed_style.gutter_bg);
+    let _outer_bg = ui.push_style_color(StyleColor::ChildBg, ed_style.editor_bg);
     let _outer_round = ui.push_style_var(StyleVar::ChildRounding(radius));
     let _outer_pad = ui.push_style_var(StyleVar::WindowPadding([0.0, 0.0]));
     let _outer_border = ui.push_style_var(StyleVar::ChildBorderSize(0.0));
@@ -170,9 +170,17 @@ pub fn draw_code_editor(
 
             // 1. Render interactive multiline input first so we know exact cursor position
             // for active-line highlighting and cursor-following auto-scroll.
+            // When syntax highlighting is active, keep FrameBg and Text transparent so the
+            // child InputTextMultiline draw list only composites the translucent selection
+            // rectangle without covering the highlighted tokens drawn on the parent list.
             let highlight = opts.language != SyntaxLanguage::Plain;
             ui.set_cursor_pos([gutter_w, 0.0]);
-            let _bg = ui.push_style_color(StyleColor::FrameBg, ed_style.editor_bg);
+            let frame_bg = if highlight {
+                [0.0, 0.0, 0.0, 0.0]
+            } else {
+                ed_style.editor_bg
+            };
+            let _bg = ui.push_style_color(StyleColor::FrameBg, frame_bg);
             let text_col = if highlight {
                 [0.0, 0.0, 0.0, 0.0]
             } else {

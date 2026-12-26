@@ -26,18 +26,27 @@ impl ClipboardBackend for SystemClipboard {
     fn get(&mut self) -> Option<String> {
         #[cfg(target_os = "linux")]
         {
-            if let Some(text) = run_paste("wl-paste", &["--no-newline"])
-                .or_else(|| run_paste("xclip", &["-o", "-selection", "clipboard"]))
-                .or_else(|| run_paste("xsel", &["--clipboard", "--output"]))
-            {
-                self.fallback = text.clone();
-                return Some(text);
+            let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+            let text = if wayland {
+                run_paste("wl-paste", &["--no-newline", "--type", "text/plain;charset=utf-8"])
+                    .or_else(|| run_paste("wl-paste", &["--no-newline", "--type", "text/plain"]))
+                    .or_else(|| run_paste("wl-paste", &["--no-newline"]))
+            } else {
+                None
+            }
+            .or_else(|| run_paste("xclip", &["-o", "-selection", "clipboard"]))
+            .or_else(|| run_paste("xsel", &["--clipboard", "--output"]));
+
+            if let Some(raw) = text {
+                let clean = sanitize_clipboard(raw);
+                self.fallback = clean.clone();
+                return Some(clean);
             }
         }
         #[cfg(target_os = "windows")]
         {
             if let Some(text) = run_paste("powershell", &["-NoProfile", "-Command", "Get-Clipboard"]) {
-                let trimmed = text.trim_end_matches(['\r', '\n']).to_owned();
+                let trimmed = sanitize_clipboard(text.trim_end_matches(['\r', '\n']).to_owned());
                 self.fallback = trimmed.clone();
                 return Some(trimmed);
             }
@@ -50,22 +59,30 @@ impl ClipboardBackend for SystemClipboard {
     }
 
     fn set(&mut self, value: &str) {
+        let clean = sanitize_clipboard(value.to_owned());
         self.fallback.clear();
-        self.fallback.push_str(value);
+        self.fallback.push_str(&clean);
 
         #[cfg(target_os = "linux")]
         {
-            if run_copy("wl-copy", &[], value)
-                || run_copy("xclip", &["-i", "-selection", "clipboard"], value)
-                || run_copy("xsel", &["--clipboard", "--input"], value)
-            {
-                return;
-            }
+            let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+            let _ = (wayland
+                && run_copy("wl-copy", &["--type", "text/plain;charset=utf-8"], &clean))
+                || run_copy("xclip", &["-i", "-selection", "clipboard"], &clean)
+                || run_copy("xsel", &["--clipboard", "--input"], &clean);
         }
         #[cfg(target_os = "windows")]
         {
-            let _ = run_copy("clip", &[], value);
+            let _ = run_copy("clip", &[], &clean);
         }
+    }
+}
+
+fn sanitize_clipboard(text: String) -> String {
+    if text.contains('\0') {
+        text.replace('\0', "")
+    } else {
+        text
     }
 }
 

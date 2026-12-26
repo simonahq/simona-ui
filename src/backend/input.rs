@@ -61,7 +61,19 @@ pub fn feed_physical_key(io: &mut Io, physical_code_name: &str, pressed: bool) {
 /// (e.g. key-release events or ASCII control characters emitted while `Ctrl` is held).
 #[inline]
 pub fn should_suppress_text(is_released: bool, text: Option<&str>) -> bool {
-    if is_released {
+    should_suppress_text_with_mods(is_released, false, text)
+}
+
+/// Returns `true` if `text` should be suppressed before forwarding to `imgui-winit-support`,
+/// also suppressing printable characters while `Ctrl` or `Super` is held so shortcuts like
+/// `Ctrl+V` / `Ctrl+C` / `Ctrl+A` never inject stray letters on Wayland/X11.
+#[inline]
+pub fn should_suppress_text_with_mods(
+    is_released: bool,
+    ctrl_or_super: bool,
+    text: Option<&str>,
+) -> bool {
+    if is_released || ctrl_or_super {
         return true;
     }
     match text {
@@ -88,6 +100,8 @@ mod tests {
     fn suppresses_release_and_control_text() {
         assert!(should_suppress_text(true, Some("a")));
         assert!(should_suppress_text(false, Some("\u{16}")));
+        assert!(should_suppress_text_with_mods(false, true, Some("v")));
+        assert!(should_suppress_text_with_mods(false, true, Some("м")));
         assert!(!should_suppress_text(false, Some("é")));
         assert!(!should_suppress_text(false, Some("a")));
     }
