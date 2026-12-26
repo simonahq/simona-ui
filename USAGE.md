@@ -2,7 +2,9 @@
 
 ## 1. Dependency Setup
 
-Add `simona-ui` alongside `imgui = "0.12.0"` (or `hudhook = "0.9.3"`, which re-exports `imgui 0.12.0`):
+Add `simona-ui` alongside `imgui = "0.12.0"` (or `hudhook = "0.9.3"`, which re-exports `imgui 0.12.0`).
+
+For **in-app overlays / DLLs** (`default = []` keeps the core lightweight with zero `winit`/`glium` dependencies):
 
 ```toml
 [dependencies]
@@ -10,110 +12,102 @@ simona-ui = { git = "https://github.com/simonahq/simona-ui.git", branch = "main"
 imgui = "0.12.0"
 ```
 
----
+For **standalone desktop apps** (`winit` + `glium`), enable the optional integration features:
 
-## 2. Startup Initialization (Theme, Fonts & Icon Atlas)
-
-Run once after creating `imgui::Context` (or inside `hudhook`'s `ImguiRenderLoop::initialize`):
-
-```rust
-use simona_ui::backend::svg::IconAtlas;
-use simona_ui::style::colors::{SimonaTheme, hex};
-use simona_ui::style::icons;
-use simona_ui::style::metrics::{load_default_fonts, set_ui_scale};
-
-set_ui_scale(1.0);
-let fonts = load_default_fonts(&mut imgui, 1.0);
-
-SimonaTheme::matte_dark()
-    .with_accent(hex(0xCFA8E2, 1.0)) // optional custom accent
-    .apply(imgui.style_mut());
-
-// Rasterize all built-in SVG icons + brand mark into one RGBA8 atlas (64px per cell).
-if let Some(atlas) = IconAtlas::build_builtin(64) {
-    // Upload `atlas.image.rgba` (`atlas.image.width` x `atlas.image.height`)
-    // to a single GPU texture in your renderer and pass its `imgui::TextureId`:
-    icons::register_atlas(texture_id, &atlas);
-}
+```toml
+[dependencies]
+simona-ui = { git = "https://github.com/simonahq/simona-ui.git", branch = "main", features = ["winit", "glium"] }
+imgui = "0.12.0"
 ```
 
-### Uploading `IconAtlas` in `glium` + `imgui-glium-renderer`
+---
+
+## 2. Startup Initialization (Theme, Fonts, Clipboard & Icon Atlas)
+
+Run once after creating `imgui::Context` (works in both `winit` desktop apps and `hudhook`'s `ImguiRenderLoop::initialize`):
 
 ```rust
-let raw = glium::texture::RawImage2d::from_raw_rgba(
-    atlas.image.rgba.clone(),
-    (atlas.image.width, atlas.image.height),
-);
-let gl_tex = glium::Texture2d::new(&display, raw)?;
-let tex_id = renderer.textures().insert(imgui_glium_renderer::Texture {
-    texture: std::rc::Rc::new(gl_tex),
-    sampler: glium::uniforms::SamplerBehavior::default(),
-});
-icons::register_atlas(tex_id, &atlas);
+use simona_ui::style::colors::{SimonaTheme, hex};
+
+// Configures ini_filename(None), SystemClipboard, UI scale, embedded fonts, and theme in one call.
+let theme = SimonaTheme::matte_dark().with_accent(hex(0xCFA8E2, 1.0));
+let fonts = simona_ui::init_context(&mut imgui, 1.0, theme);
+```
+
+With `features = ["glium"]`, uploading and registering the built-in SVG icon atlas is a single call:
+
+```rust
+simona_ui::backend::glium_support::upload_builtin_icon_atlas(&display, &mut renderer, 64)?;
+```
+
+Without the `glium` feature (e.g., DX11/DX12/OpenGL in `hudhook`), rasterize the atlas once and upload `atlas.image.rgba` (`atlas.image.width` x `atlas.image.height`) to your renderer texture:
+
+```rust
+if let Some(atlas) = simona_ui::backend::svg::IconAtlas::build_builtin(64) {
+    simona_ui::style::icons::register_atlas(texture_id, &atlas);
+}
 ```
 
 ### Custom Fonts
 
-`FontSet` embeds `Adwaita Sans` (Regular, Bold, Italic) and `Adwaita Mono` (Regular, Bold) with Latin and Cyrillic glyph ranges, exposing `fonts.push_bold(ui)`, `fonts.push_mono(ui)`, `fonts.push_mono_bold(ui)`, `fonts.push_title(ui)`, and `fonts.push_small(ui)`. Override any face via `SimonaFontConfig`:
+`FontSet` embeds `Adwaita Sans` (Regular, Bold, Italic) and `Adwaita Mono` (Regular, Bold) with Latin and Cyrillic glyph ranges, exposing `fonts.push_bold(ui)`, `fonts.push_mono(ui)`, `fonts.push_mono_bold(ui)`, `fonts.push_title(ui)`, and `fonts.push_small(ui)`. Override any face via `init_context_with_fonts`:
 
 ```rust
-use simona_ui::style::metrics::{SimonaFontConfig, load_fonts};
+use simona_ui::style::colors::SimonaTheme;
+use simona_ui::style::metrics::SimonaFontConfig;
 
 let cfg = SimonaFontConfig::default()
     .with_ui_font_bytes(MY_SANS_TTF)
     .with_mono_font_bytes(MY_MONO_TTF);
-let fonts = load_fonts(&mut imgui, 1.0, &cfg);
+let fonts = simona_ui::init_context_with_fonts(&mut imgui, 1.0, &cfg, SimonaTheme::matte_dark());
 ```
 
 ---
 
-## 3. Standalone Desktop Setup (`winit` + `glium`, Wayland / X11 / Tiling WM)
+## 3. Standalone Desktop Setup (`features = ["winit", "glium"]`)
 
-### Disable OS Decorations
+When using `TitlebarController`, disable OS decorations (`with_decorations(false)`) while keeping `with_resizable(true)` so tiling and floating WMs resize normally without double titlebars.
 
-When using `TitlebarController`, disable system decorations so there is no double titlebar while keeping window resizing functional on both tiling and floating WMs:
-
-```rust
-let window_builder = winit::window::WindowBuilder::new()
-    .with_title("App")
-    .with_decorations(false)
-    .with_resizable(true);
-```
-
-### Handle `WindowEvent::Resized`
-
-Update both `glium::Display` and ImGui display metrics on every resize event:
+With `features = ["winit", "glium"]`, `InputHandler::handle_winit_event` and `TitlebarAction::apply_to_winit` handle modifiers, focus reset, layout-independent shortcuts (`Ctrl+C/V/X/A/Z/Y/S/O/W/F/N` on EN/RU/CapsLock), resize, and window controls out of the box:
 
 ```rust
-WindowEvent::Resized(new_size) => {
-    if new_size.width > 0 && new_size.height > 0 {
-        display.resize((new_size.width, new_size.height));
-        let scale = window.scale_factor() as f32;
-        imgui.io_mut().display_size = [
-            new_size.width as f32 / scale,
-            new_size.height as f32 / scale,
-        ];
-        imgui.io_mut().display_framebuffer_scale = [scale, scale];
-    }
+use simona_ui::backend::glium_support::upload_builtin_icon_atlas;
+use simona_ui::backend::input::{InputHandler, Shortcut};
+use simona_ui::style::colors::SimonaTheme;
+
+let fonts = simona_ui::init_context(&mut imgui, 1.0, SimonaTheme::matte_dark());
+upload_builtin_icon_atlas(&display, &mut renderer, 64)?;
+let mut input = InputHandler::new();
+
+// Inside winit's event_loop.run:
+let out = input.handle_winit_event(imgui.io_mut(), &window, &mut platform, &event);
+if let Some((w, h)) = out.resized {
+    display.resize((w, h));
+}
+if out.close_requested {
+    elwt.exit();
+}
+if let Some(Shortcut::Save) = out.key.and_then(|k| k.shortcut) {
+    // handle Ctrl+S regardless of keyboard layout
+}
+
+// After rendering a frame with TitlebarController:
+if titlebar_action.apply_to_winit(&window) {
+    elwt.exit();
 }
 ```
 
-### Physical Keyboard Input & System Clipboard (`backend::input`, `backend::clipboard`)
+### Low-Level Physical Keyboard Input (Win32 / `hudhook` / evdev)
 
-Install `SystemClipboard` once at startup and route keyboard events through `InputHandler` using typed `PhysicalKey` + `Modifiers` (no string key names or character hardcoding):
+Without the `winit` feature, feed `PhysicalKey::from_win32_vk(vk)` or `PhysicalKey::from_evdev_scancode(scancode)` directly into `InputHandler::handle_key_event`:
 
 ```rust
-use simona_ui::backend::clipboard;
 use simona_ui::backend::input::{InputHandler, KeyInputEvent, Modifiers, PhysicalKey, Shortcut};
 
-clipboard::install(&mut imgui);
-let mut input_handler = InputHandler::new();
-
-// Inside your backend keyboard callback:
 let res = input_handler.handle_key_event(
     imgui.io_mut(),
     KeyInputEvent {
-        key: PhysicalKey::from_evdev_scancode(scancode), // or from_win32_vk(vk)
+        key: PhysicalKey::from_win32_vk(vk), // or from_evdev_scancode(scancode)
         pressed,
         repeat,
         modifiers: Modifiers { ctrl, shift, alt, super_key },
@@ -123,7 +117,6 @@ let res = input_handler.handle_key_event(
 if let Some(Shortcut::Save) = res.shortcut {
     // handle layout-independent Ctrl+S
 }
-
 // On window focus loss:
 input_handler.reset(imgui.io_mut());
 ```

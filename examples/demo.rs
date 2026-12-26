@@ -17,7 +17,7 @@ use simona_ui::backend::settings::{
 };
 use simona_ui::style::colors::{SimonaTheme, hex};
 use simona_ui::style::icons::IconKind;
-use simona_ui::style::metrics::{FontSet, UiMetrics, load_default_fonts};
+use simona_ui::style::metrics::{FontSet, UiMetrics};
 use simona_ui::style::ui_card::{CardAction, ModuleCard};
 use simona_ui::wrapper::boards::board_h::board_h;
 use simona_ui::wrapper::boards::board_v::board_v;
@@ -449,9 +449,7 @@ fn main() {
     }
 
     let mut imgui = Context::create();
-    imgui.set_ini_filename(None);
-    let fonts = load_default_fonts(&mut imgui, 1.0);
-    SimonaTheme::matte_dark().apply(imgui.style_mut());
+    let fonts = simona_ui::init_context(&mut imgui, 1.0, SimonaTheme::matte_dark());
 
     let mut platform = WinitPlatform::init(&mut imgui);
     platform.attach_window(imgui.io_mut(), &window, HiDpiMode::Default);
