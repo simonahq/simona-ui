@@ -3,6 +3,8 @@ pub mod bind;
 pub mod clipboard;
 pub mod draw_util;
 pub mod font_util;
+#[cfg(feature = "glium")]
+pub mod glium_support;
 pub mod input;
 pub mod settings;
 pub mod svg;

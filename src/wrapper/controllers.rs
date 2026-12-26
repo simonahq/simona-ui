@@ -79,6 +79,30 @@ pub enum TitlebarAction {
     Close,
 }
 
+impl TitlebarAction {
+    /// Applies the titlebar action to a `winit::window::Window`.
+    /// Returns `true` when `TitlebarAction::Close` was requested.
+    #[cfg(feature = "winit")]
+    pub fn apply_to_winit(self, window: &winit::window::Window) -> bool {
+        match self {
+            Self::Drag => {
+                let _ = window.drag_window();
+                false
+            }
+            Self::Minimize => {
+                window.set_minimized(true);
+                false
+            }
+            Self::Maximize => {
+                window.set_maximized(!window.is_maximized());
+                false
+            }
+            Self::Close => true,
+            Self::None => false,
+        }
+    }
+}
+
 /// Titlebar button controller with display-server and tiling WM detection.
 /// Hides `minimize`/`maximize` on tiling WMs by default unless `respect_tiling` is `false`.
 pub struct TitlebarController {

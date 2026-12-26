@@ -6,6 +6,12 @@
 
 use imgui::{Io, Key};
 
+#[cfg(feature = "winit")]
+#[path = "input_winit.rs"]
+mod winit_bridge;
+#[cfg(feature = "winit")]
+pub use winit_bridge::WinitInputOutcome;
+
 /// Layout-independent physical key codes mapped directly to [`imgui::Key`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
