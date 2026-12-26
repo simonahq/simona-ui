@@ -32,3 +32,6 @@ pub fn init_context_with_fonts(
     theme.apply(imgui.style_mut());
     fonts
 }
+
+#[cfg(test)]
+pub(crate) static TEST_IMGUI_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
