@@ -3,9 +3,13 @@
 use imgui::ClipboardBackend;
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-/// Lightweight clipboard backend backed by OS utilities (`wl-copy`/`wl-paste`, `xclip`/`xsel`)
-/// with an in-memory fallback when no system clipboard tool is available.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+const CLIPBOARD_TIMEOUT: Duration = Duration::from_millis(150);
+
+/// Lightweight clipboard backend backed by OS utilities (`wl-copy`/`wl-paste`, `xclip`/`xsel`,
+/// Windows `clip`/PowerShell) with an in-memory fallback when no system tool is installed.
 #[derive(Default)]
 pub struct SystemClipboard {
     fallback: String,
@@ -22,33 +26,72 @@ pub fn install(imgui: &mut imgui::Context) {
     imgui.set_clipboard_backend(SystemClipboard::new());
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+enum PasteOutcome {
+    Text(String),
+    /// The clipboard tool is installed and ran, but clipboard is empty or non-text.
+    Empty,
+    /// The clipboard tool could not be spawned (not installed).
+    Unavailable,
+}
+
 impl ClipboardBackend for SystemClipboard {
     fn get(&mut self) -> Option<String> {
         #[cfg(target_os = "linux")]
         {
             let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-            let text = if wayland {
-                run_paste("wl-paste", &["--no-newline", "--type", "text/plain;charset=utf-8"])
-                    .or_else(|| run_paste("wl-paste", &["--no-newline", "--type", "text/plain"]))
-                    .or_else(|| run_paste("wl-paste", &["--no-newline"]))
+            let mut saw_tool = false;
+            let candidates: &[(&str, &[&str])] = if wayland {
+                &[
+                    ("wl-paste", &["--no-newline", "--type", "text/plain;charset=utf-8"]),
+                    ("wl-paste", &["--no-newline", "--type", "text/plain"]),
+                    ("wl-paste", &["--no-newline"]),
+                    ("xclip", &["-o", "-selection", "clipboard"]),
+                    ("xsel", &["--clipboard", "--output"]),
+                ]
             } else {
-                None
-            }
-            .or_else(|| run_paste("xclip", &["-o", "-selection", "clipboard"]))
-            .or_else(|| run_paste("xsel", &["--clipboard", "--output"]));
+                &[
+                    ("xclip", &["-o", "-selection", "clipboard"]),
+                    ("xsel", &["--clipboard", "--output"]),
+                ]
+            };
 
-            if let Some(raw) = text {
-                let clean = sanitize_clipboard(raw);
-                self.fallback = clean.clone();
-                return Some(clean);
+            for &(prog, args) in candidates {
+                match run_paste(prog, args) {
+                    PasteOutcome::Text(raw) => {
+                        let clean = sanitize_clipboard(raw);
+                        self.fallback = clean.clone();
+                        return Some(clean);
+                    }
+                    PasteOutcome::Empty => {
+                        saw_tool = true;
+                    }
+                    PasteOutcome::Unavailable => {}
+                }
+            }
+            if saw_tool {
+                self.fallback.clear();
+                return None;
             }
         }
         #[cfg(target_os = "windows")]
         {
-            if let Some(text) = run_paste("powershell", &["-NoProfile", "-Command", "Get-Clipboard"]) {
-                let trimmed = sanitize_clipboard(text.trim_end_matches(['\r', '\n']).to_owned());
-                self.fallback = trimmed.clone();
-                return Some(trimmed);
+            match run_paste("powershell", &["-NoProfile", "-Command", "Get-Clipboard"]) {
+                PasteOutcome::Text(text) => {
+                    let trimmed = text
+                        .strip_suffix("\r\n")
+                        .or_else(|| text.strip_suffix('\n'))
+                        .unwrap_or(&text)
+                        .to_owned();
+                    let clean = sanitize_clipboard(trimmed);
+                    self.fallback = clean.clone();
+                    return Some(clean);
+                }
+                PasteOutcome::Empty => {
+                    self.fallback.clear();
+                    return None;
+                }
+                PasteOutcome::Unavailable => {}
             }
         }
         if self.fallback.is_empty() {
@@ -87,17 +130,45 @@ fn sanitize_clipboard(text: String) -> String {
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-fn run_paste(program: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(program)
+fn run_paste(program: &str, args: &[&str]) -> PasteOutcome {
+    let mut child = match Command::new(program)
         .args(args)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return PasteOutcome::Unavailable,
+    };
+
+    let deadline = Instant::now() + CLIPBOARD_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return PasteOutcome::Empty;
+                }
+                let mut buf = Vec::new();
+                if let Some(mut out) = child.stdout.take() {
+                    let _ = std::io::Read::read_to_end(&mut out, &mut buf);
+                }
+                return match String::from_utf8(buf) {
+                    Ok(s) if !s.is_empty() => PasteOutcome::Text(s),
+                    _ => PasteOutcome::Empty,
+                };
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return PasteOutcome::Empty;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(_) => return PasteOutcome::Empty,
+        }
     }
-    String::from_utf8(out.stdout).ok()
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -114,5 +185,30 @@ fn run_copy(program: &str, args: &[&str], value: &str) -> bool {
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(value.as_bytes());
     }
-    child.wait().is_ok_and(|s| s.success())
+    let deadline = Instant::now() + CLIPBOARD_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_embedded_nul_bytes() {
+        assert_eq!(sanitize_clipboard("ab\0cd".to_owned()), "abcd");
+        assert_eq!(sanitize_clipboard("plain".to_owned()), "plain");
+    }
 }
