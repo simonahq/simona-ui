@@ -65,9 +65,16 @@ pub fn draw_icon_source(ui: &Ui, source: IconSource, pos: [f32; 2], size: f32, c
     }
 }
 
-/// Draws a built-in icon from the registered `tiny-skia` `IconAtlas` as a single tinted GPU quad.
+/// Draws a built-in icon from the registered `tiny-skia` `IconAtlas` as a single tinted GPU quad
+/// onto an explicit [`imgui::DrawListMut`] (e.g. window or foreground draw list).
 #[inline]
-pub fn draw_icon(ui: &Ui, kind: IconKind, pos: [f32; 2], size: f32, color: [f32; 4]) {
+pub fn draw_icon_on(
+    dl: &imgui::DrawListMut<'_>,
+    kind: IconKind,
+    pos: [f32; 2],
+    size: f32,
+    color: [f32; 4],
+) {
     if !(size > 0.0 && size.is_finite()) {
         return;
     }
@@ -78,7 +85,6 @@ pub fn draw_icon(ui: &Ui, kind: IconKind, pos: [f32; 2], size: f32, color: [f32;
         return;
     };
     let snapped = [pos[0].round(), pos[1].round()];
-    let dl = ui.get_window_draw_list();
     dl.add_image(
         atlas.texture_id,
         snapped,
@@ -88,6 +94,13 @@ pub fn draw_icon(ui: &Ui, kind: IconKind, pos: [f32; 2], size: f32, color: [f32;
     .uv_max(uv1)
     .col(crate::style::colors::apply_alpha(color))
     .build();
+}
+
+/// Draws a built-in icon from the registered `tiny-skia` `IconAtlas` as a single tinted GPU quad.
+#[inline]
+pub fn draw_icon(ui: &Ui, kind: IconKind, pos: [f32; 2], size: f32, color: [f32; 4]) {
+    let dl = ui.get_window_draw_list();
+    draw_icon_on(&dl, kind, pos, size, color);
 }
 
 /// Draws the Simona brand mark from the registered `IconAtlas`.

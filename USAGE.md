@@ -340,6 +340,16 @@ if let Some(ev) = dnd_board.draw_scene(ui, scene_rect, &zones, &items, |ui, boun
 }) {
     // Apply ev.item_id -> ev.to_zone at ev.index in your application state.
 }
+
+// Items can display text, icon + text, or icon only; use `draw_scene_ex` to handle right-click actions:
+let items = [
+    DndItem::new(DndItemId(1), "Name", DropZoneId(1)).with_icon(IconKind::Eye),
+    DndItem::icon_only(DndItemId(2), IconKind::Aim, DropZoneId(2)),
+];
+let res = dnd_board.draw_scene_ex(ui, scene_rect, &zones, &items, |ui, bounds| { /* ... */ });
+if let Some(ctx) = res.context_click {
+    // Anchor any custom popup, SettingsWindow, or action at `ctx.rect` for `ctx.item_id`.
+}
 ```
 
 ---

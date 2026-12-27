@@ -4,7 +4,9 @@ mod shape;
 mod state;
 
 pub use shape::DropShape;
-pub use state::{ActiveDrag, DndState, DropEvent, is_any_dragging};
+pub use state::{
+    ActiveDrag, DndBoardResult, DndContextClick, DndState, DropEvent, is_any_dragging,
+};
 
 use crate::wrapper::layout::Rect;
 

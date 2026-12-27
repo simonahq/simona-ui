@@ -1,6 +1,7 @@
 //! Pure state machine for shape-agnostic Drag & Drop interactions.
 
 use super::{DndItemId, DropZoneId, DropZoneSpec};
+use crate::wrapper::layout::Rect;
 use std::cell::Cell;
 
 thread_local! {
@@ -28,6 +29,22 @@ pub struct DropEvent {
     pub from_zone: Option<DropZoneId>,
     pub to_zone: DropZoneId,
     pub index: usize,
+}
+
+/// Emitted when an idle DnD item receives a secondary (right-button) click.
+/// Carries the item's screen-space `rect` so callers can anchor any external popup or action.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DndContextClick {
+    pub item_id: DndItemId,
+    pub zone_id: DropZoneId,
+    pub rect: Rect,
+}
+
+/// Per-frame outcome returned by [`crate::wrapper::dnd::DndBoard::draw_scene_ex`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DndBoardResult {
+    pub dropped: Option<DropEvent>,
+    pub context_click: Option<DndContextClick>,
 }
 
 /// Active in-flight drag payload.

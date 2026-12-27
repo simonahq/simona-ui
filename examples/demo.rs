@@ -115,7 +115,7 @@ struct DemoState {
     bind_popup: Option<(usize, BindWindow)>,
     hud_drag_toggle: BoolSetting,
     dnd_board: DndBoard,
-    dnd_items: Vec<(DndItemId, &'static str, DropZoneId)>,
+    dnd_items: Vec<(DndItemId, &'static str, IconKind, u8, DropZoneId)>,
     watermark: Watermark,
     keybinds_hud: HudContainer,
     timer_hud: TimerWidget,
@@ -233,11 +233,12 @@ impl DemoState {
         )
         .with_style(BoolStyle::Toggle);
 
+        // Display mode per item: 0 = icon + text, 1 = text only, 2 = icon only (RMB cycles mode).
         let dnd_items = vec![
-            (DndItemId(1), "Name", DropZoneId(1)),
-            (DndItemId(2), "Health", DropZoneId(2)),
-            (DndItemId(3), "Weapon", DropZoneId(3)),
-            (DndItemId(4), "Flags", DropZoneId(3)),
+            (DndItemId(1), "Name", IconKind::Eye, 0, DropZoneId(1)),
+            (DndItemId(2), "Health", IconKind::Zap, 0, DropZoneId(2)),
+            (DndItemId(3), "Weapon", IconKind::Aim, 1, DropZoneId(3)),
+            (DndItemId(4), "Flags", IconKind::Key, 2, DropZoneId(3)),
         ];
 
         let watermark = Watermark::new(ElementId(601), 540.0, 46.0).with_can_drag(true);
@@ -417,38 +418,42 @@ impl DemoState {
 
                 let view_items: Vec<DndItem<'_>> = dnd_items
                     .iter()
-                    .map(|&(id, label, zone)| DndItem::new(id, label, zone))
+                    .map(|&(id, label, icon, mode, zone)| match mode {
+                        0 => DndItem::new(id, label, zone).with_icon(icon),
+                        2 => DndItem::icon_only(id, icon, zone),
+                        _ => DndItem::new(id, label, zone),
+                    })
                     .collect();
 
-                if let Some(ev) =
-                    dnd_board.draw_scene(ui, scene_rect, &zones, &view_items, |ui, b| {
-                        let theme = active_theme();
-                        let cx = b.x + b.w * 0.5;
-                        let cy = body_y + body_h * 0.5;
-                        let obj = Rect::new(
-                            cx - 38.0 * m.scale,
-                            cy - 52.0 * m.scale,
-                            76.0 * m.scale,
-                            104.0 * m.scale,
-                        );
-                        let dl = ui.get_window_draw_list();
-                        dl.add_rect(obj.min(), obj.max(), apply_alpha(theme.surface_container_high))
-                            .rounding(theme.radius * m.scale)
-                            .filled(true)
-                            .build();
-                        dl.add_rect(obj.min(), obj.max(), apply_alpha(theme.outline))
-                            .rounding(theme.radius * m.scale)
-                            .thickness(1.2)
-                            .build();
-                    })
-                    && let Some(pos) = dnd_items.iter().position(|(id, _, _)| *id == ev.item_id)
+                let res = dnd_board.draw_scene_ex(ui, scene_rect, &zones, &view_items, |ui, b| {
+                    let theme = active_theme();
+                    let cx = b.x + b.w * 0.5;
+                    let cy = body_y + body_h * 0.5;
+                    let obj = Rect::new(
+                        cx - 38.0 * m.scale,
+                        cy - 52.0 * m.scale,
+                        76.0 * m.scale,
+                        104.0 * m.scale,
+                    );
+                    let dl = ui.get_window_draw_list();
+                    dl.add_rect(obj.min(), obj.max(), apply_alpha(theme.surface_container_high))
+                        .rounding(theme.radius * m.scale)
+                        .filled(true)
+                        .build();
+                    dl.add_rect(obj.min(), obj.max(), apply_alpha(theme.outline))
+                        .rounding(theme.radius * m.scale)
+                        .thickness(1.2)
+                        .build();
+                });
+                if let Some(ev) = res.dropped
+                    && let Some(pos) = dnd_items.iter().position(|it| it.0 == ev.item_id)
                 {
                     let mut entry = dnd_items.remove(pos);
-                    entry.2 = ev.to_zone;
+                    entry.4 = ev.to_zone;
                     let mut seen = 0usize;
                     let mut insert_at = dnd_items.len();
-                    for (idx, (_, _, z)) in dnd_items.iter().enumerate() {
-                        if *z == ev.to_zone {
+                    for (idx, it) in dnd_items.iter().enumerate() {
+                        if it.4 == ev.to_zone {
                             if seen == ev.index {
                                 insert_at = idx;
                                 break;
@@ -457,6 +462,11 @@ impl DemoState {
                         }
                     }
                     dnd_items.insert(insert_at, entry);
+                }
+                if let Some(ctx) = res.context_click
+                    && let Some(entry) = dnd_items.iter_mut().find(|it| it.0 == ctx.item_id)
+                {
+                    entry.3 = (entry.3 + 1) % 3;
                 }
                 ui.dummy([scene_w, scene_h]);
             }
