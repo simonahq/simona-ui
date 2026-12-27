@@ -1,3 +1,4 @@
+use crate::backend::font_util::format_f32_1;
 use crate::backend::settings::SliderSetting;
 use crate::style::metrics::UiMetrics;
 use crate::style::ui_bind;
@@ -34,13 +35,7 @@ pub fn draw(ui: &Ui, setting: &mut SliderSetting) -> bool {
     let track_x_local = right_edge - track_w;
 
     let mut val_buf = [0u8; 24];
-    let val_str = {
-        use std::io::Write;
-        let mut cursor = std::io::Cursor::new(&mut val_buf[..]);
-        let _ = write!(cursor, "{:.1}", setting.value);
-        let len = cursor.position() as usize;
-        std::str::from_utf8(&val_buf[..len]).unwrap_or("0.0")
-    };
+    let val_str = format_f32_1(&mut val_buf, setting.value);
     let val_w = ui.calc_text_size(val_str)[0];
     ui.set_cursor_pos([
         track_x_local - val_w - m.padding() * 1.25,

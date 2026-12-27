@@ -1,14 +1,6 @@
-use glium::framebuffer::SimpleFrameBuffer;
-use glium::texture::{RawImage2d, Texture2d};
-use glium::Surface;
-use imgui::{Condition, Context, Key, StyleColor, WindowFlags};
-use imgui_glium_renderer::Renderer;
-use imgui_winit_support::{HiDpiMode, WinitPlatform};
-use std::fs::File;
-use std::io::Write;
-use std::time::Instant;
-use winit::event::{Event, WindowEvent};
-use winit::event_loop::EventLoop;
+mod common;
+
+use imgui::{Condition, Key, StyleColor, WindowFlags};
 
 use simona_ui::backend::bind::{BindMode, BindState};
 use simona_ui::backend::dnd::{
@@ -18,7 +10,7 @@ use simona_ui::backend::settings::{
     BindSetting, BoolSetting, BoolStyle, ButtonSetting, ColorSetting, ModeSetting,
     MultiBoolSetting, SliderSetting, TextFieldSetting,
 };
-use simona_ui::style::colors::{SimonaTheme, active_theme, apply_alpha, hex};
+use simona_ui::style::colors::{active_theme, apply_alpha, hex};
 use simona_ui::style::icons::IconKind;
 use simona_ui::style::metrics::{FontSet, UiMetrics};
 use simona_ui::style::ui_card::{CardAction, ModuleCard};
@@ -57,7 +49,7 @@ struct CliArgs {
 fn parse_args() -> CliArgs {
     let args: Vec<String> = std::env::args().collect();
     let mut mode = DemoMode::App;
-    let mut screenshot = None;
+    let screenshot = common::find_screenshot_arg(&args);
     let mut open_settings = false;
     let mut open_bind = false;
     let mut tab = 0usize;
@@ -74,10 +66,7 @@ fn parse_args() -> CliArgs {
                 }
             }
             "--screenshot" => {
-                if let Some(path) = args.get(i + 1) {
-                    screenshot = Some(path.clone());
-                    i += 1;
-                }
+                i += 1;
             }
             "--tab" => {
                 if let Some(val) = args.get(i + 1) {
@@ -623,60 +612,12 @@ impl DemoState {
     }
 }
 
-fn save_ppm(path: &str, width: u32, height: u32, rgba: &[u8]) {
-    let mut f = File::create(path).expect("failed to create screenshot file");
-    writeln!(f, "P6\n{width} {height}\n255").unwrap();
-    let stride = (width as usize) * 4;
-    for y in (0..height as usize).rev() {
-        let row = &rgba[y * stride..(y + 1) * stride];
-        for px in row.as_chunks::<4>().0 {
-            f.write_all(&px[0..3]).unwrap();
-        }
-    }
-}
-
 fn main() {
     let cli = parse_args();
     let title = match cli.mode {
         DemoMode::App => "Simona - App Demo",
         DemoMode::Window => "Simona - Overlay Demo",
     };
-
-    let win_w = 940u32;
-    let win_h = 580u32;
-    let event_loop = EventLoop::new().expect("failed to create event loop");
-    let (window, display) = glium::backend::glutin::SimpleWindowBuilder::new()
-        .with_title(title)
-        .with_inner_size(win_w, win_h)
-        .build(&event_loop);
-
-    if cli.mode == DemoMode::App {
-        window.set_decorations(false);
-    }
-    if cli.screenshot.is_some() {
-        window.set_visible(false);
-    }
-
-    let mut imgui = Context::create();
-    let fonts = simona_ui::init_context(&mut imgui, 1.0, SimonaTheme::matte_dark());
-
-    let mut platform = WinitPlatform::init(&mut imgui);
-    platform.attach_window(imgui.io_mut(), &window, HiDpiMode::Default);
-
-    let mut renderer = Renderer::init(&mut imgui, &display).expect("failed to init renderer");
-    if let Some(atlas) = simona_ui::backend::svg::IconAtlas::build_builtin(64) {
-        let raw = glium::texture::RawImage2d::from_raw_rgba(
-            atlas.image.rgba.clone(),
-            (atlas.image.width, atlas.image.height),
-        );
-        let gl_tex = Texture2d::new(&display, raw).expect("icon atlas texture");
-        let tex_id = renderer.textures().insert(imgui_glium_renderer::Texture {
-            texture: std::rc::Rc::new(gl_tex),
-            sampler: glium::uniforms::SamplerBehavior::default(),
-        });
-        simona_ui::style::icons::register_atlas(tex_id, &atlas);
-    }
-    let mut last_frame = Instant::now();
 
     let mut demo = DemoState::new(ElementId(1), cli.tab);
     if cli.open_settings {
@@ -701,96 +642,19 @@ fn main() {
         WindowButtons::default(),
     );
 
-    if let Some(path) = cli.screenshot {
-        let tex = Texture2d::empty(&display, win_w, win_h).expect("failed to create offscreen tex");
-        for _ in 0..3 {
-            imgui.io_mut().display_size = [win_w as f32, win_h as f32];
-            imgui.io_mut().display_framebuffer_scale = [1.0, 1.0];
-            imgui.io_mut().delta_time = 1.0 / 60.0;
+    let mut config = common::ExampleConfig::new(title, 940, 580);
+    config.decorations = cli.mode != DemoMode::App;
+    config.screenshot = cli.screenshot;
+    config.screenshot_frames = 3;
 
-            let ui = imgui.frame();
-            draw_scene(cli.mode, ui, fonts, &mut demo, &mut titlebar, &mut overlay_window);
-
-            let mut fb = SimpleFrameBuffer::new(&display, &tex).expect("failed to create fb");
-            let bg = SimonaTheme::matte_dark().background;
-            fb.clear_color_srgb(bg[0], bg[1], bg[2], 1.0);
-            let draw_data = imgui.render();
-            renderer.render(&mut fb, draw_data).expect("render failed");
-        }
-        let raw: RawImage2d<u8> = tex.read();
-        save_ppm(&path, raw.width, raw.height, &raw.data);
-        return;
-    }
-
-    #[allow(deprecated)]
-    event_loop
-        .run(move |event, elwt| match event {
-            Event::NewEvents(_) => {
-                let now = Instant::now();
-                imgui.io_mut().update_delta_time(now - last_frame);
-                last_frame = now;
-            }
-            Event::AboutToWait => {
-                platform
-                    .prepare_frame(imgui.io_mut(), &window)
-                    .expect("prepare_frame failed");
-                window.request_redraw();
-            }
-            Event::WindowEvent {
-                event: WindowEvent::RedrawRequested,
-                ..
-            } => {
-                let tb_action = {
-                    let ui = imgui.frame();
-                    let action = draw_scene(
-                        cli.mode,
-                        ui,
-                        fonts,
-                        &mut demo,
-                        &mut titlebar,
-                        &mut overlay_window,
-                    );
-
-                    let mut target = display.draw();
-                    let bg = SimonaTheme::matte_dark().background;
-                    target.clear_color_srgb(bg[0], bg[1], bg[2], 1.0);
-                    platform.prepare_render(ui, &window);
-                    let draw_data = imgui.render();
-                    renderer
-                        .render(&mut target, draw_data)
-                        .expect("render failed");
-                    target.finish().expect("swap buffers failed");
-                    action
-                };
-
-                match tb_action {
-                    TitlebarAction::Drag => {
-                        let _ = window.drag_window();
-                    }
-                    TitlebarAction::Minimize => window.set_minimized(true),
-                    TitlebarAction::Maximize => window.set_maximized(!window.is_maximized()),
-                    TitlebarAction::Close => elwt.exit(),
-                    TitlebarAction::None => {}
-                }
-            }
-            Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            } => elwt.exit(),
-            Event::WindowEvent {
-                event: WindowEvent::Resized(new_size),
-                ..
-            } => {
-                if new_size.width > 0 && new_size.height > 0 {
-                    display.resize((new_size.width, new_size.height));
-                }
-                platform.handle_event(imgui.io_mut(), &window, &event);
-            }
-            event => {
-                platform.handle_event(imgui.io_mut(), &window, &event);
-            }
-        })
-        .expect("event loop error");
+    let mode = cli.mode;
+    common::run_example(
+        config,
+        |_, _| {},
+        move |ui, fonts, _| {
+            draw_scene(mode, ui, fonts, &mut demo, &mut titlebar, &mut overlay_window)
+        },
+    );
 }
 
 fn draw_scene(

@@ -1,4 +1,5 @@
 use crate::backend::bind::{BindMode, BindState};
+use crate::backend::font_util::format_id_u64;
 use crate::backend::settings::BindSetting;
 use crate::style::icons::{self, IconKind};
 use crate::style::metrics::UiMetrics;
@@ -106,7 +107,7 @@ pub fn draw_bind_icon_trigger_with(
         let pop_pos = state.popup_pos;
         let was_listening = state.listening;
         let mut id_buf = [0u8; 40];
-        let win_id = stack_id(&mut id_buf, "##bind_shell_", id_salt);
+        let win_id = format_id_u64(&mut id_buf, "##bind_shell_", id_salt);
         let alive = shell.draw(
             ui,
             win_id,
@@ -142,14 +143,6 @@ pub fn draw_bind_icon_trigger(
     state: &mut BindState,
 ) -> bool {
     draw_bind_icon_trigger_with(ui, id_salt, title, state, BindBodyOptions::default(), |_| {})
-}
-
-fn stack_id<'a>(buf: &'a mut [u8; 40], prefix: &str, id: u64) -> &'a str {
-    use std::io::Write;
-    let mut cursor = std::io::Cursor::new(&mut buf[..]);
-    let _ = write!(cursor, "{prefix}{id}");
-    let len = cursor.position() as usize;
-    std::str::from_utf8(&buf[..len]).unwrap_or("##bind")
 }
 
 /// Modular bind window body with optional `Toggle/Hold` modes and caller-supplied `extra_body`.

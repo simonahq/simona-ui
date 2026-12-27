@@ -9,6 +9,7 @@ pub use timer::TimerWidget;
 pub use watermark::{Watermark, WatermarkIcon};
 
 use crate::backend::draggable::{DragResult, Draggable};
+use crate::backend::font_util::format_id_u64;
 use crate::style::colors::active_theme;
 use crate::style::metrics::UiMetrics;
 use crate::style::shadow::ShadowStyle;
@@ -33,15 +34,6 @@ pub(crate) fn hud_window_flags(can_drag: bool) -> WindowFlags {
     flags
 }
 
-/// Formats a stack-allocated ImGui window ID `"##hud_<id>"` without heap allocations.
-pub(crate) fn hud_win_id<'a>(buf: &'a mut [u8; 32], prefix: &str, id: u64) -> &'a str {
-    use std::io::Write;
-    let mut cur = std::io::Cursor::new(&mut buf[..]);
-    let _ = write!(cur, "{prefix}{id}");
-    let len = cur.position() as usize;
-    std::str::from_utf8(&buf[..len]).unwrap_or("##hud")
-}
-
 /// Shared floating HUD window shell used by all `wrapper::hud` widgets.
 /// Updates [`Draggable`] inside the ImGui window scope so Z-order (`is_window_hovered`) is respected.
 pub(crate) fn draw_hud_window(
@@ -64,7 +56,7 @@ pub(crate) fn draw_hud_window(
     let _border = ui.push_style_var(StyleVar::WindowBorderSize(0.0));
 
     let mut id_buf = [0u8; 32];
-    let win_id = hud_win_id(&mut id_buf, prefix, draggable.element.id.0);
+    let win_id = format_id_u64(&mut id_buf, prefix, draggable.element.id.0);
 
     let mut drag_res = DragResult {
         dragging: draggable.dragging,
