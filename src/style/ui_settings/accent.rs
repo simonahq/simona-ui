@@ -58,35 +58,68 @@ fn write_rgb_hex(buf: &mut String, rgb: u32) {
     let _ = write!(buf, "#{:06X}", rgb & 0x00FF_FFFF);
 }
 
-/// Complete accent customization block:
-/// 1. Circular preset swatches with crisp selection ring.
-/// 2. Accent colour row with live swatch preview + `#RRGGBB` hex field.
-/// 3. Accent hue slim slider (`0..359 deg`).
-/// 4. Accent depth slim slider (`0%..100%` saturation).
-///
-/// Returns `Some(new_rgb)` whenever the user modifies the accent.
-pub fn draw_accent_picker(
+fn format_i32_label<'a>(
+    buf: &'a mut [u8; 24],
+    value: i32,
+    suffix: &str,
+    fallback: &'a str,
+) -> &'a str {
+    use std::io::Write;
+    let mut cursor = std::io::Cursor::new(&mut buf[..]);
+    let _ = write!(cursor, "{value}{suffix}");
+    let len = cursor.position() as usize;
+    std::str::from_utf8(&buf[..len]).unwrap_or(fallback)
+}
+
+fn draw_swatch_circle(
+    ui: &Ui,
+    center: [f32; 2],
+    radius: f32,
+    rgb: u32,
+    selected: bool,
+    hover_t: f32,
+    scale: f32,
+) {
+    let theme = active_theme();
+    let dl = ui.get_window_draw_list();
+    if selected {
+        dl.add_circle(center, radius + (3.0 * scale), apply_alpha(theme.on_surface))
+            .thickness((1.5 * scale).max(1.2))
+            .build();
+        dl.add_circle(center, radius + (1.5 * scale), apply_alpha(theme.surface))
+            .thickness((1.5 * scale).max(1.2))
+            .build();
+    } else if hover_t > 0.01 {
+        let ring = [
+            theme.on_surface[0],
+            theme.on_surface[1],
+            theme.on_surface[2],
+            0.45 * hover_t,
+        ];
+        dl.add_circle(center, radius + (2.5 * scale), apply_alpha(ring))
+            .thickness((1.2 * scale).max(1.0))
+            .build();
+    }
+
+    dl.add_circle(center, radius, apply_alpha(hex(rgb, 1.0)))
+        .filled(true)
+        .build();
+    dl.add_circle(center, radius, apply_alpha(theme.outline_variant))
+        .thickness(1.0)
+        .build();
+}
+
+fn draw_preset_swatches(
     ui: &Ui,
     current_rgb: u32,
     presets: &[AccentPreset],
     state: &mut AccentPickerState,
+    scale: f32,
 ) -> Option<u32> {
-    let current_rgb = current_rgb & 0x00FF_FFFF;
-    if state.synced_rgb != current_rgb {
-        state.sync_from_rgb(current_rgb);
-    }
-    if state.preset_hovers.len() != presets.len() {
-        state.preset_hovers = (0..presets.len())
-            .map(|_| AnimValue::fast(0.0))
-            .collect();
-    }
-
-    let scale = UiMetrics::default().scale;
     let theme = active_theme();
     let dt = ui.io().delta_time.clamp(0.0, 0.05);
-    let mut updated_rgb: Option<u32> = None;
+    let mut updated_rgb = None;
 
-    // 1. Section label + circular preset swatch row.
     ui.text_colored(theme.on_surface_variant, "Accent");
     ui.dummy([0.0, (8.0 * scale).round()]);
 
@@ -97,7 +130,10 @@ pub fn draw_accent_picker(
     let row_start = ui.cursor_pos();
 
     for (i, preset) in presets.iter().enumerate() {
-        ui.set_cursor_pos([row_start[0] + i as f32 * (hit + gap - ring_pad), row_start[1]]);
+        ui.set_cursor_pos([
+            row_start[0] + i as f32 * (hit + gap - ring_pad),
+            row_start[1],
+        ]);
         let _swatch_id = ui.push_id_usize(i);
         let clicked = ui.invisible_button("##accent_swatch", [hit, hit]);
         let hovered = ui.is_item_hovered();
@@ -107,44 +143,7 @@ pub fn draw_accent_picker(
 
         let pos = ui.item_rect_min();
         let center = [pos[0] + hit * 0.5, pos[1] + hit * 0.5];
-        let radius = diam * 0.5;
-
-        {
-            let dl = ui.get_window_draw_list();
-            if selected {
-                dl.add_circle(
-                    center,
-                    radius + (3.0 * scale),
-                    apply_alpha(theme.on_surface),
-                )
-                .thickness((1.5 * scale).max(1.2))
-                .build();
-                dl.add_circle(
-                    center,
-                    radius + (1.5 * scale),
-                    apply_alpha(theme.surface),
-                )
-                .thickness((1.5 * scale).max(1.2))
-                .build();
-            } else if h_t > 0.01 {
-                let ring = [
-                    theme.on_surface[0],
-                    theme.on_surface[1],
-                    theme.on_surface[2],
-                    0.45 * h_t,
-                ];
-                dl.add_circle(center, radius + (2.5 * scale), apply_alpha(ring))
-                    .thickness((1.2 * scale).max(1.0))
-                    .build();
-            }
-
-            dl.add_circle(center, radius, apply_alpha(hex(preset.rgb, 1.0)))
-                .filled(true)
-                .build();
-            dl.add_circle(center, radius, apply_alpha(theme.outline_variant))
-                .thickness(1.0)
-                .build();
-        }
+        draw_swatch_circle(ui, center, diam * 0.5, preset.rgb, selected, h_t, scale);
 
         if hovered {
             ui.tooltip_text(preset.name);
@@ -157,13 +156,22 @@ pub fn draw_accent_picker(
 
     ui.set_cursor_pos([row_start[0], row_start[1] + hit + (12.0 * scale).round()]);
     ui_divider::draw(ui);
+    updated_rgb
+}
 
-    // 2. Accent colour row (swatch preview + #RRGGBB hex field).
+fn draw_hex_input_row(
+    ui: &Ui,
+    display_rgb: u32,
+    state: &mut AccentPickerState,
+    scale: f32,
+) -> Option<u32> {
+    let theme = active_theme();
     let preview_w = (34.0 * scale).round();
     let preview_h = (28.0 * scale).round();
     let hex_w = (96.0 * scale).round();
     let pair_gap = (8.0 * scale).round();
     let ctrl_w = preview_w + pair_gap + hex_w;
+    let mut updated_rgb = None;
 
     draw_setting_row(
         ui,
@@ -177,20 +185,21 @@ pub fn draw_accent_picker(
             let screen = ui.cursor_screen_pos();
             {
                 let dl = ui.get_window_draw_list();
+                let rounding = (6.0 * scale).round();
                 dl.add_rect(
                     screen,
                     [screen[0] + preview_w, screen[1] + preview_h],
-                    apply_alpha(hex(updated_rgb.unwrap_or(current_rgb), 1.0)),
+                    apply_alpha(hex(display_rgb, 1.0)),
                 )
                 .filled(true)
-                .rounding((6.0 * scale).round())
+                .rounding(rounding)
                 .build();
                 dl.add_rect(
                     screen,
                     [screen[0] + preview_w, screen[1] + preview_h],
                     apply_alpha(theme.outline),
                 )
-                .rounding((6.0 * scale).round())
+                .rounding(rounding)
                 .thickness(1.0)
                 .build();
             }
@@ -217,15 +226,14 @@ pub fn draw_accent_picker(
         },
     );
 
-    // 3. Accent hue slider.
+    updated_rgb
+}
+
+fn draw_hsv_sliders(ui: &Ui, state: &mut AccentPickerState) -> Option<u32> {
+    let mut updated_rgb = None;
+
     let mut hue_buf = [0u8; 24];
-    let hue_label = {
-        use std::io::Write;
-        let mut cursor = std::io::Cursor::new(&mut hue_buf[..]);
-        let _ = write!(cursor, "{} deg", state.hue_deg.round() as i32);
-        let len = cursor.position() as usize;
-        std::str::from_utf8(&hue_buf[..len]).unwrap_or("0 deg")
-    };
+    let hue_label = format_i32_label(&mut hue_buf, state.hue_deg.round() as i32, " deg", "0 deg");
     if draw_slider_row(
         ui,
         "##accent_hue_slider",
@@ -249,16 +257,9 @@ pub fn draw_accent_picker(
         updated_rgb = Some(next);
     }
 
-    // 4. Accent depth slider (saturation).
     let mut depth_pct = state.depth * 100.0;
     let mut depth_buf = [0u8; 24];
-    let depth_label = {
-        use std::io::Write;
-        let mut cursor = std::io::Cursor::new(&mut depth_buf[..]);
-        let _ = write!(cursor, "{}%", depth_pct.round() as i32);
-        let len = cursor.position() as usize;
-        std::str::from_utf8(&depth_buf[..len]).unwrap_or("0%")
-    };
+    let depth_label = format_i32_label(&mut depth_buf, depth_pct.round() as i32, "%", "0%");
     if draw_slider_row(
         ui,
         "##accent_depth_slider",
@@ -277,6 +278,42 @@ pub fn draw_accent_picker(
         let next = hsv_to_rgb_u32(state.hue_deg, state.depth, val);
         state.synced_rgb = next;
         write_rgb_hex(&mut state.hex_buf, next);
+        updated_rgb = Some(next);
+    }
+
+    updated_rgb
+}
+
+/// Complete accent customization block:
+/// 1. Circular preset swatches with selection ring.
+/// 2. Accent colour row with live swatch preview and `#RRGGBB` hex field.
+/// 3. Accent hue slim slider (`0..359 deg`).
+/// 4. Accent depth slim slider (`0%..100%` saturation).
+///
+/// Returns `Some(new_rgb)` whenever the user modifies the accent.
+pub fn draw_accent_picker(
+    ui: &Ui,
+    current_rgb: u32,
+    presets: &[AccentPreset],
+    state: &mut AccentPickerState,
+) -> Option<u32> {
+    let current_rgb = current_rgb & 0x00FF_FFFF;
+    if state.synced_rgb != current_rgb {
+        state.sync_from_rgb(current_rgb);
+    }
+    if state.preset_hovers.len() != presets.len() {
+        state.preset_hovers = (0..presets.len())
+            .map(|_| AnimValue::fast(0.0))
+            .collect();
+    }
+
+    let scale = UiMetrics::default().scale;
+    let mut updated_rgb = draw_preset_swatches(ui, current_rgb, presets, state, scale);
+
+    if let Some(parsed) = draw_hex_input_row(ui, updated_rgb.unwrap_or(current_rgb), state, scale) {
+        updated_rgb = Some(parsed);
+    }
+    if let Some(next) = draw_hsv_sliders(ui, state) {
         updated_rgb = Some(next);
     }
 

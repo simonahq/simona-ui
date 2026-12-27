@@ -68,6 +68,17 @@ struct PendingDrag {
     size: [f32; 2],
 }
 
+struct ZoneDrawCtx {
+    scale: f32,
+    is_dragging: bool,
+    hovered_zone: Option<DropZoneId>,
+    hovered_index: usize,
+    active_id: Option<DndItemId>,
+    can_start: bool,
+    left_clicked: bool,
+    right_clicked: bool,
+}
+
 /// Reusable Drag & Drop board that caches per-frame layout scratch buffers to avoid heap churn.
 #[derive(Debug, Default)]
 pub struct DndBoard {
@@ -159,136 +170,165 @@ impl DndBoard {
 
         // 2. If dragging, update hovered zone & insertion slot using cached scratch buffers.
         if self.state.is_dragging() {
-            let active_id = self.state.active().map(|a| a.item_id);
-            let slot_sizes = &mut self.slot_sizes;
-            let slot_rects = &mut self.slot_rects;
-            self.state.update_hover(
-                mouse,
-                zones,
-                |zid| {
-                    items
-                        .iter()
-                        .filter(|it| it.zone == zid && Some(it.id) != active_id)
-                        .count()
-                },
-                |zone, cursor| {
-                    slot_sizes.clear();
-                    for it in items {
-                        if it.zone == zone.id && Some(it.id) != active_id {
-                            slot_sizes.push(it.resolved_size(ui));
-                        }
-                    }
-                    zone.compute_slot_rects_scaled(scale, slot_sizes, slot_rects);
-                    zone.insertion_index(cursor, slot_rects)
-                },
-            );
+            self.update_active_hover(ui, zones, items, mouse, scale);
         }
 
-        let is_dragging = self.state.is_dragging();
-        let hovered_zone = self.state.hovered_zone();
-        let hovered_index = self.state.hovered_index();
-        let active_drag = self.state.active();
+        let ctx = ZoneDrawCtx {
+            scale,
+            is_dragging: self.state.is_dragging(),
+            hovered_zone: self.state.hovered_zone(),
+            hovered_index: self.state.hovered_index(),
+            active_id: self.state.active().map(|a| a.item_id),
+            can_start,
+            left_clicked,
+            right_clicked,
+        };
 
-        // 3. Draw every drop zone and its assigned items, using real ImGui `invisible_button`
-        // hitboxes so ImGui captures pointer input and prevents parent windows from dragging.
+        // 3. Draw every drop zone and its assigned items with ImGui hitboxes.
         let saved_cursor = ui.cursor_pos();
-        let mut start_drag: Option<PendingDrag> = None;
-        let mut context_click: Option<DndContextClick> = None;
-
+        let (mut start_drag, mut context_click) = (None, None);
         for zone in zones {
-            let z_hovered = is_dragging && hovered_zone == Some(zone.id);
-            ui_dnd::draw_drop_shape(ui, &zone.shape, is_dragging, z_hovered);
-
-            self.zone_indices.clear();
-            self.slot_sizes.clear();
-            for (idx, it) in items.iter().enumerate() {
-                if it.zone == zone.id {
-                    if let Some(act) = active_drag
-                        && act.item_id == it.id
-                    {
-                        continue;
-                    }
-                    self.zone_indices.push(idx);
-                    self.slot_sizes.push(it.resolved_size(ui));
-                }
-            }
-
-            zone.compute_slot_rects_scaled(scale, &self.slot_sizes, &mut self.slot_rects);
-
-            for (slot_i, &item_idx) in self.zone_indices.iter().enumerate() {
-                let rect = self.slot_rects[slot_i];
-                let item = &items[item_idx];
-                ui.set_cursor_screen_pos(rect.min());
-                let _id = ui.push_id_int(item.id.0 as i32);
-                let _ = ui.invisible_button("##dnd_chip", rect.size());
-                let item_hovered = !is_dragging && can_start && ui.is_item_hovered();
-                let item_activated = !is_dragging
-                    && can_start
-                    && (ui.is_item_activated() || (item_hovered && left_clicked));
-                render_item(ui, rect, item, item_hovered, false);
-
-                if item_activated && start_drag.is_none() {
-                    start_drag = Some(PendingDrag {
-                        id: item.id,
-                        from_zone: zone.id,
-                        from_index: slot_i,
-                        origin: rect.min(),
-                        size: rect.size(),
-                    });
-                } else if item_hovered
-                    && right_clicked
-                    && start_drag.is_none()
-                    && context_click.is_none()
-                {
-                    context_click = Some(DndContextClick {
-                        item_id: item.id,
-                        zone_id: zone.id,
-                        rect,
-                    });
-                }
-            }
-
-            if z_hovered && zone.reorder {
-                ui_dnd::draw_insertion_marker(ui, zone, &self.slot_rects, hovered_index);
-            }
+            let (zd, zc) = self.draw_zone_items(ui, zone, items, &ctx, &mut render_item);
+            start_drag = start_drag.or(zd);
+            context_click = context_click.or(zc);
         }
         ui.set_cursor_pos(saved_cursor);
 
-        let mut just_started = false;
+        let just_started = start_drag.is_some();
         if let Some(p) = start_drag {
-            self.state.begin_drag(
-                p.id,
-                Some(p.from_zone),
-                p.from_index,
-                mouse,
-                p.origin,
-                p.size,
-            );
-            just_started = true;
+            self.state
+                .begin_drag(p.id, Some(p.from_zone), p.from_index, mouse, p.origin, p.size);
             context_click = None;
         }
 
         // 4. Render dragged ghost under cursor above all windows.
-        let mut dropped = None;
-        if let Some(act) = self.state.active() {
-            if let Some(item) = items.iter().find(|it| it.id == act.item_id) {
-                let ghost_rect = Rect::new(
-                    (mouse[0] - act.grab_offset[0]).round(),
-                    (mouse[1] - act.grab_offset[1]).round(),
-                    act.item_size[0],
-                    act.item_size[1],
-                );
-                render_item(ui, ghost_rect, item, true, true);
-            }
+        let can_finish = !just_started && !down;
+        let dropped =
+            self.draw_active_ghost(ui, zones, items, mouse, can_finish, &mut render_item);
+        DndBoardResult { dropped, context_click }
+    }
 
-            if !just_started && !down {
-                dropped = self.state.finish(zones);
+    fn update_active_hover(
+        &mut self,
+        ui: &Ui,
+        zones: &[DropZoneSpec],
+        items: &[DndItem<'_>],
+        mouse: [f32; 2],
+        scale: f32,
+    ) {
+        let active_id = self.state.active().map(|a| a.item_id);
+        let slot_sizes = &mut self.slot_sizes;
+        let slot_rects = &mut self.slot_rects;
+        self.state.update_hover(
+            mouse,
+            zones,
+            |zid| {
+                items
+                    .iter()
+                    .filter(|it| it.zone == zid && Some(it.id) != active_id)
+                    .count()
+            },
+            |zone, cursor| {
+                slot_sizes.clear();
+                for it in items {
+                    if it.zone == zone.id && Some(it.id) != active_id {
+                        slot_sizes.push(it.resolved_size(ui));
+                    }
+                }
+                zone.compute_slot_rects_scaled(scale, slot_sizes, slot_rects);
+                zone.insertion_index(cursor, slot_rects)
+            },
+        );
+    }
+
+    fn draw_zone_items(
+        &mut self,
+        ui: &Ui,
+        zone: &DropZoneSpec,
+        items: &[DndItem<'_>],
+        ctx: &ZoneDrawCtx,
+        render_item: &mut impl FnMut(&Ui, Rect, &DndItem<'_>, bool, bool),
+    ) -> (Option<PendingDrag>, Option<DndContextClick>) {
+        let z_hovered = ctx.is_dragging && ctx.hovered_zone == Some(zone.id);
+        ui_dnd::draw_drop_shape(ui, &zone.shape, ctx.is_dragging, z_hovered);
+
+        self.zone_indices.clear();
+        self.slot_sizes.clear();
+        for (idx, it) in items.iter().enumerate() {
+            if it.zone == zone.id && Some(it.id) != ctx.active_id {
+                self.zone_indices.push(idx);
+                self.slot_sizes.push(it.resolved_size(ui));
             }
         }
 
-        DndBoardResult {
-            dropped,
-            context_click,
+        zone.compute_slot_rects_scaled(ctx.scale, &self.slot_sizes, &mut self.slot_rects);
+
+        let mut start_drag = None;
+        let mut context_click = None;
+        for (slot_i, &item_idx) in self.zone_indices.iter().enumerate() {
+            let rect = self.slot_rects[slot_i];
+            let item = &items[item_idx];
+            ui.set_cursor_screen_pos(rect.min());
+            let _id = ui.push_id_int(item.id.0 as i32);
+            let _ = ui.invisible_button("##dnd_chip", rect.size());
+            let item_hovered = !ctx.is_dragging && ctx.can_start && ui.is_item_hovered();
+            let item_activated = !ctx.is_dragging
+                && ctx.can_start
+                && (ui.is_item_activated() || (item_hovered && ctx.left_clicked));
+            render_item(ui, rect, item, item_hovered, false);
+
+            if item_activated && start_drag.is_none() {
+                start_drag = Some(PendingDrag {
+                    id: item.id,
+                    from_zone: zone.id,
+                    from_index: slot_i,
+                    origin: rect.min(),
+                    size: rect.size(),
+                });
+            } else if item_hovered
+                && ctx.right_clicked
+                && start_drag.is_none()
+                && context_click.is_none()
+            {
+                context_click = Some(DndContextClick {
+                    item_id: item.id,
+                    zone_id: zone.id,
+                    rect,
+                });
+            }
+        }
+
+        if z_hovered && zone.reorder {
+            ui_dnd::draw_insertion_marker(ui, zone, &self.slot_rects, ctx.hovered_index);
+        }
+
+        (start_drag, context_click)
+    }
+
+    fn draw_active_ghost(
+        &mut self,
+        ui: &Ui,
+        zones: &[DropZoneSpec],
+        items: &[DndItem<'_>],
+        mouse: [f32; 2],
+        can_finish: bool,
+        render_item: &mut impl FnMut(&Ui, Rect, &DndItem<'_>, bool, bool),
+    ) -> Option<DropEvent> {
+        let act = self.state.active()?;
+        if let Some(item) = items.iter().find(|it| it.id == act.item_id) {
+            let ghost_rect = Rect::new(
+                (mouse[0] - act.grab_offset[0]).round(),
+                (mouse[1] - act.grab_offset[1]).round(),
+                act.item_size[0],
+                act.item_size[1],
+            );
+            render_item(ui, ghost_rect, item, true, true);
+        }
+
+        if can_finish {
+            self.state.finish(zones)
+        } else {
+            None
         }
     }
 }
