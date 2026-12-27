@@ -6,7 +6,7 @@
 
 use crate::style::colors::apply_alpha;
 use crate::style::metrics::UiMetrics;
-use imgui::Ui;
+use imgui::{DrawListMut, Ui};
 
 /// Configurable soft drop-shadow parameters.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -112,6 +112,20 @@ pub fn draw_shadow(
     rounding: f32,
     style: ShadowStyle,
 ) {
+    let dl = ui.get_window_draw_list();
+    draw_shadow_on(&dl, ui, min, max, rounding, style);
+}
+
+/// Renders a soft feathered shadow onto an explicit [`DrawListMut`] (e.g. foreground draw list
+/// for overlay toasts rendered outside any ImGui window).
+pub fn draw_shadow_on(
+    dl: &DrawListMut<'_>,
+    ui: &Ui,
+    min: [f32; 2],
+    max: [f32; 2],
+    rounding: f32,
+    style: ShadowStyle,
+) {
     if !style.enabled
         || style.layers == 0
         || !(style.blur > 0.5 && style.blur.is_finite())
@@ -168,7 +182,6 @@ pub fn draw_shadow(
 
     // Weight normalization so total opacity stays consistent regardless of layer count.
     let norm = 2.0 / (layers as f32 + 1.0);
-    let dl = ui.get_window_draw_list();
     dl.with_clip_rect([0.0, 0.0], clip_max, || {
         for i in 0..layers {
             let t = i as f32 / layers as f32;

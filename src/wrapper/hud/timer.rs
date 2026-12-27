@@ -12,8 +12,8 @@ use crate::wrapper::element::{Element, ElementId};
 use crate::wrapper::layout::{Placement, Rect};
 use imgui::Ui;
 
-const DEFAULT_TIMER_WIDTH: f32 = 180.0;
-const MIN_TIMER_WIDTH: f32 = 150.0;
+const DEFAULT_TIMER_WIDTH: f32 = 212.0;
+const MIN_TIMER_WIDTH: f32 = 168.0;
 
 /// Universal draggable timer / progress HUD widget.
 pub struct TimerWidget {
@@ -97,13 +97,13 @@ impl TimerWidget {
         self.progress_anim.set_target(progress.clamp(0.0, 1.0));
         let smooth_p = self.progress_anim.update(dt);
 
-        let pad_x = m.padding() * 1.1;
-        let pad_y = m.half_padding() * 1.2;
+        let pad_x = (m.padding() * 1.55).round();
+        let pad_y = (m.padding() * 1.15).round();
         let line_h = ui.text_line_height();
         let icon_s = (line_h * 0.95).round();
-        let icon_gap = m.half_padding();
-        let bar_gap = m.half_padding() * 1.1;
-        let bar_h = (5.0 * m.scale).max(4.0).round();
+        let icon_gap = (m.padding() * 0.8).round();
+        let bar_gap = (m.padding() * 1.15).round();
+        let bar_h = (6.5 * m.scale).max(5.0).round();
 
         let title_w = ui.calc_text_size(&self.title)[0]
             + if self.icon.is_some() { icon_s + icon_gap } else { 0.0 };

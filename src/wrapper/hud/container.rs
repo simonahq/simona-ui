@@ -11,7 +11,7 @@ use crate::wrapper::element::{Element, ElementId};
 use crate::wrapper::layout::{Placement, Rect};
 use imgui::Ui;
 
-const DEFAULT_CONTAINER_WIDTH: f32 = 170.0;
+const DEFAULT_CONTAINER_WIDTH: f32 = 204.0;
 
 /// Explicit per-row visual emphasis for [`HudRow`].
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -132,13 +132,13 @@ impl HudContainer {
     pub fn draw_rows(&mut self, ui: &Ui, rows: &[HudRow<'_>]) -> DragResult {
         let m = UiMetrics::default();
         let theme = active_theme();
-        let pad_x = m.padding() * 1.1;
-        let pad_y = m.half_padding() * 1.2;
+        let pad_x = (m.padding() * 1.55).round();
+        let pad_y = (m.padding() * 1.05).round();
         let line_h = ui.text_line_height();
         let icon_s = (line_h * 0.95).round();
-        let icon_gap = m.half_padding();
-        let row_gap = m.half_padding() * 0.65;
-        let col_gap = m.padding() * 1.5;
+        let icon_gap = (m.padding() * 0.8).round();
+        let row_gap = (m.padding() * 1.0).round();
+        let col_gap = (m.padding() * 2.2).round();
 
         let title_w = ui.calc_text_size(&self.title)[0]
             + if self.icon.is_some() { icon_s + icon_gap } else { 0.0 };
@@ -215,11 +215,11 @@ impl HudContainer {
     /// Renders a titled HUD container with arbitrary caller-provided content inside `body`.
     pub fn draw_with(&mut self, ui: &Ui, body: impl FnOnce(&Ui)) -> DragResult {
         let m = UiMetrics::default();
-        let pad_x = m.padding() * 1.1;
-        let pad_y = m.half_padding() * 1.2;
+        let pad_x = (m.padding() * 1.55).round();
+        let pad_y = (m.padding() * 1.05).round();
         let line_h = ui.text_line_height();
         let icon_s = (line_h * 0.95).round();
-        let icon_gap = m.half_padding();
+        let icon_gap = (m.padding() * 0.8).round();
         let header_h = (line_h.max(icon_s) + pad_y * 2.0).round();
 
         let title_w = ui.calc_text_size(&self.title)[0]
@@ -254,7 +254,8 @@ impl HudContainer {
                 group.end();
                 // Measure actual rendered group bounds to avoid trailing ImGui ItemSpacing.y.
                 let group_bottom_local = ui.item_rect_max()[1] - ui.window_pos()[1];
-                measured_body_h = (group_bottom_local - header_h + pad_y).max(line_h + pad_y * 2.0);
+                measured_body_h =
+                    (group_bottom_local - header_h + pad_y).max(line_h + pad_y * 2.0);
             },
         );
 

@@ -3,7 +3,9 @@
 use crate::backend::animation::AnimValue;
 use crate::style::{
     colors::{active_theme, apply_alpha, push_render_alpha},
+    icons::{self, IconKind},
     metrics::UiMetrics,
+    shadow::{ShadowStyle, draw_shadow_on},
 };
 use imgui::Ui;
 use std::collections::VecDeque;
@@ -16,10 +18,22 @@ pub enum ToastLevel {
     Error,
 }
 
+impl ToastLevel {
+    #[inline]
+    pub const fn default_icon(self) -> IconKind {
+        match self {
+            Self::Info => IconKind::Bell,
+            Self::Success => IconKind::CheckCircle,
+            Self::Warn | Self::Error => IconKind::AlertTriangle,
+        }
+    }
+}
+
 struct ToastEntry {
     title: String,
     body: Option<String>,
     level: ToastLevel,
+    icon: Option<IconKind>,
     elapsed: f32,
     duration: f32,
     slide: AnimValue,
@@ -31,6 +45,8 @@ struct ToastEntry {
 pub struct NotificationManager {
     entries: VecDeque<ToastEntry>,
     max_visible: usize,
+    /// When `true`, draws a subtle tonal pill behind each toast's icon (`false` by default).
+    pub icon_badge: bool,
 }
 
 impl NotificationManager {
@@ -38,12 +54,31 @@ impl NotificationManager {
         Self {
             entries: VecDeque::new(),
             max_visible: 4,
+            icon_badge: false,
         }
     }
 
+    pub const fn with_icon_badge(mut self, enabled: bool) -> Self {
+        self.icon_badge = enabled;
+        self
+    }
+
+    /// Pushes a toast with the default icon for `level`.
     pub fn push(
         &mut self,
         level: ToastLevel,
+        title: impl Into<String>,
+        body: Option<String>,
+        duration_secs: f32,
+    ) {
+        self.push_with_icon(level, Some(level.default_icon()), title, body, duration_secs);
+    }
+
+    /// Pushes a toast with an explicit icon (`Some(IconKind)` or `None` for text-only).
+    pub fn push_with_icon(
+        &mut self,
+        level: ToastLevel,
+        icon: Option<IconKind>,
         title: impl Into<String>,
         body: Option<String>,
         duration_secs: f32,
@@ -62,6 +97,7 @@ impl NotificationManager {
             title: title.into(),
             body,
             level,
+            icon,
             elapsed: 0.0,
             duration: duration_secs.max(1.2),
             slide,
@@ -99,13 +135,20 @@ impl NotificationManager {
         let scale = m.scale;
         let theme = active_theme();
         let display = ui.io().display_size;
-        let toast_w = (300.0 * scale).min((display[0] - 24.0 * scale).max(180.0));
-        let pad_x = (14.0 * scale).round();
-        let pad_y = (10.0 * scale).round();
-        let margin = (16.0 * scale).round();
-        let gap = (8.0 * scale).round();
-        let icon_sz = (15.0 * scale).round();
+        let toast_w = (312.0 * scale).min((display[0] - m.padding() * 2.0).max(196.0 * scale));
+        let pad_x = (m.padding() * 1.45).round();
+        let pad_y = (m.padding() * 1.1).round();
+        let margin = (m.padding() * 1.6).round();
+        let gap = (m.padding() * 0.95).round();
         let line_h = ui.text_line_height();
+        let icon_sz = (line_h * 1.1).round();
+        let slot_sz = if self.icon_badge {
+            (icon_sz + m.padding() * 0.95).round()
+        } else {
+            icon_sz
+        };
+        let icon_gap = (m.padding() * 1.1).round();
+        let body_gap = (m.half_padding() * 0.7).round();
         let rounding = (theme.radius * scale).round();
 
         let mut cursor_bottom = display[1] - margin;
@@ -121,11 +164,17 @@ impl NotificationManager {
             }
 
             let has_body = entry.body.as_deref().is_some_and(|b| !b.is_empty());
-            let card_h = if has_body {
-                pad_y * 2.0 + line_h * 2.0 + 4.0 * scale
+            let text_block_h = if has_body {
+                line_h * 2.0 + body_gap
             } else {
-                pad_y * 2.0 + line_h
+                line_h
             };
+            let content_h = if entry.icon.is_some() {
+                text_block_h.max(slot_sz)
+            } else {
+                text_block_h
+            };
+            let card_h = (pad_y * 2.0 + content_h).round();
 
             let slide_offset = (1.0 - s) * 18.0 * scale;
             let x0 = (display[0] - margin - toast_w + slide_offset).round();
@@ -135,58 +184,70 @@ impl NotificationManager {
             cursor_bottom = y0 - gap;
 
             let accent_col = match entry.level {
-                ToastLevel::Info => theme.accent,
+                ToastLevel::Info => theme.primary,
                 ToastLevel::Success => theme.ok,
                 ToastLevel::Warn => theme.warn,
                 ToastLevel::Error => theme.danger,
             };
 
             let _guard = push_render_alpha(a);
-            {
-                let dl = ui.get_foreground_draw_list();
-                dl.add_rect([x0, y0], [x1, y1], apply_alpha(theme.surface_container_high))
-                    .filled(true)
-                    .rounding(rounding)
-                    .build();
-                dl.add_rect([x0, y0], [x1, y1], apply_alpha(theme.outline))
-                    .rounding(rounding)
-                    .thickness(1.0)
-                    .build();
+            let dl = ui.get_foreground_draw_list();
+            draw_shadow_on(&dl, ui, [x0, y0], [x1, y1], rounding, ShadowStyle::popup());
+            dl.add_rect([x0, y0], [x1, y1], apply_alpha(theme.surface_container))
+                .filled(true)
+                .rounding(rounding)
+                .build();
+            dl.add_rect([x0, y0], [x1, y1], apply_alpha(theme.outline_variant))
+                .rounding(rounding)
+                .thickness(1.0 * scale)
+                .build();
 
-                // Progress bar cleanly inset from rounded corners along the bottom edge.
-                let rem = (1.0 - (entry.elapsed / entry.duration).clamp(0.0, 1.0)).max(0.0);
-                if rem > 0.005 {
-                    let bar_inset = (rounding + 2.0).max(8.0 * scale);
-                    let bar_w = (toast_w - bar_inset * 2.0).max(1.0);
-                    let bar_h = (2.0 * scale).max(2.0);
+            // Progress bar cleanly inset from rounded corners along the bottom edge.
+            let rem = (1.0 - (entry.elapsed / entry.duration).clamp(0.0, 1.0)).max(0.0);
+            if rem > 0.005 {
+                let bar_inset = (rounding + 2.0).max(8.0 * scale);
+                let bar_w = (toast_w - bar_inset * 2.0).max(1.0);
+                let bar_h = (2.5 * scale).max(2.0);
+                dl.add_rect(
+                    [x0 + bar_inset, y1 - bar_h - 1.0],
+                    [x0 + bar_inset + bar_w * rem, y1 - 1.0],
+                    apply_alpha(accent_col),
+                )
+                .filled(true)
+                .rounding(bar_h * 0.5)
+                .build();
+            }
+
+            let mut text_x = x0 + pad_x;
+            if let Some(kind) = entry.icon {
+                let bx = x0 + pad_x;
+                let by = (y0 + (card_h - slot_sz) * 0.5).round();
+                if self.icon_badge {
+                    let badge_bg = [accent_col[0], accent_col[1], accent_col[2], 0.16];
                     dl.add_rect(
-                        [x0 + bar_inset, y1 - bar_h - 1.0],
-                        [x0 + bar_inset + bar_w * rem, y1 - 1.0],
-                        apply_alpha(accent_col),
+                        [bx, by],
+                        [bx + slot_sz, by + slot_sz],
+                        apply_alpha(badge_bg),
                     )
                     .filled(true)
-                    .rounding(bar_h * 0.5)
+                    .rounding((rounding * 0.85).max(4.0 * scale))
                     .build();
                 }
-
-                let text_x = x0 + pad_x + icon_sz + 10.0 * scale;
-                dl.add_text([text_x, y0 + pad_y], apply_alpha(theme.on_surface), &entry.title);
-                if let Some(body) = entry.body.as_deref().filter(|b| !b.is_empty()) {
-                    dl.add_text(
-                        [text_x, y0 + pad_y + line_h + 2.0 * scale],
-                        apply_alpha(theme.on_surface_variant),
-                        body,
-                    );
-                }
+                let ix = bx + (slot_sz - icon_sz) * 0.5;
+                let iy = by + (slot_sz - icon_sz) * 0.5;
+                icons::draw_icon_on(&dl, kind, [ix, iy], icon_sz, accent_col);
+                text_x = bx + slot_sz + icon_gap;
             }
-            let dl = ui.get_foreground_draw_list();
-            dl.add_circle(
-                [x0 + pad_x + icon_sz * 0.5, y0 + pad_y + line_h * 0.5],
-                (4.0 * scale).max(3.5),
-                apply_alpha(accent_col),
-            )
-            .filled(true)
-            .build();
+
+            let text_y = (y0 + (card_h - text_block_h) * 0.5).round();
+            dl.add_text([text_x.round(), text_y], apply_alpha(theme.text_primary), &entry.title);
+            if let Some(body) = entry.body.as_deref().filter(|b| !b.is_empty()) {
+                dl.add_text(
+                    [text_x.round(), (text_y + line_h + body_gap).round()],
+                    apply_alpha(theme.text_muted),
+                    body,
+                );
+            }
         }
 
         self.entries
@@ -199,11 +260,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn notification_manager_caps_visible_entries() {
+    fn notification_manager_caps_visible_entries_and_preserves_custom_icon() {
         let mut mgr = NotificationManager::new();
         for i in 0..8 {
             mgr.info(format!("toast {i}"));
         }
         assert_eq!(mgr.entries.len(), 4);
+
+        mgr.push_with_icon(
+            ToastLevel::Success,
+            Some(IconKind::Plug),
+            "Connected",
+            Some("Device ready".into()),
+            3.0,
+        );
+        assert_eq!(mgr.entries.back().and_then(|e| e.icon), Some(IconKind::Plug));
     }
 }

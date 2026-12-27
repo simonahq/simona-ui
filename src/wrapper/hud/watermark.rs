@@ -34,7 +34,7 @@ impl Watermark {
         Self {
             draggable: Draggable::new(Element::new(id, x, y, 0.0, 0.0)),
             icon: WatermarkIcon::Brand,
-            separator: "  |  ",
+            separator: "   |   ",
             shadow: ShadowStyle::popup(),
             rounding: None,
         }
@@ -44,7 +44,7 @@ impl Watermark {
         Self {
             draggable: Draggable::from_placement(id, placement),
             icon: WatermarkIcon::Brand,
-            separator: "  |  ",
+            separator: "   |   ",
             shadow: ShadowStyle::popup(),
             rounding: None,
         }
@@ -79,10 +79,11 @@ impl Watermark {
     pub fn draw(&mut self, ui: &Ui, segments: &[&str]) -> DragResult {
         let m = UiMetrics::default();
         let theme = active_theme();
-        let pad_x = m.padding() * 1.15;
-        let pad_y = m.half_padding() * 1.1;
-        let icon_s = (ui.text_line_height() * 1.05).round();
-        let icon_gap = m.half_padding() * 1.2;
+        let pad_x = (m.padding() * 1.5).round();
+        let pad_y = (m.padding() * 1.05).round();
+        let line_h = ui.text_line_height();
+        let icon_s = (line_h * 1.15).round();
+        let icon_gap = (m.padding() * 1.05).round();
         let sep_w = if segments.len() > 1 {
             ui.calc_text_size(self.separator)[0]
         } else {
@@ -103,7 +104,7 @@ impl Watermark {
         }
 
         let w = (content_w + pad_x * 2.0).round();
-        let h = (ui.text_line_height().max(icon_s) + pad_y * 2.0).round();
+        let h = (line_h.max(icon_s) + pad_y * 2.0).round();
         let icon = self.icon;
         let separator = self.separator;
 
@@ -130,21 +131,21 @@ impl Watermark {
                     WatermarkIcon::None => {}
                 }
 
-                let text_y = (rect.y + (rect.h - ui.text_line_height()) * 0.5).round();
+                let text_y = (rect.y + (rect.h - line_h) * 0.5).round();
                 let dl = ui.get_window_draw_list();
                 for (i, seg) in segments.iter().enumerate() {
                     if i > 0 {
                         dl.add_text(
                             [cur_x.round(), text_y],
-                            apply_alpha(theme.on_surface_variant),
+                            apply_alpha(theme.text_muted),
                             separator,
                         );
                         cur_x += sep_w;
                     }
                     let col = if i == 0 {
-                        apply_alpha(theme.on_surface)
+                        apply_alpha(theme.text_primary)
                     } else {
-                        apply_alpha(theme.on_surface_variant)
+                        apply_alpha(theme.text_muted)
                     };
                     dl.add_text([cur_x.round(), text_y], col, seg);
                     cur_x += ui.calc_text_size(seg)[0];

@@ -32,6 +32,7 @@ use simona_ui::wrapper::frames::Frame;
 use simona_ui::wrapper::hud::{HudContainer, HudRow, HudRowStyle, TimerWidget, Watermark};
 use simona_ui::wrapper::layout::Rect;
 use simona_ui::wrapper::navigation::{NavItem, NavItemStyle, NavOrientation, Navigation};
+use simona_ui::wrapper::notifications::{NotificationManager, ToastLevel};
 use simona_ui::wrapper::windows::bind_window::BindWindow;
 use simona_ui::wrapper::windows::burger_window::{BurgerItem, BurgerWindow};
 use simona_ui::wrapper::windows::header::DEFAULT_POPUP_WIDTH;
@@ -119,6 +120,7 @@ struct DemoState {
     watermark: Watermark,
     keybinds_hud: HudContainer,
     timer_hud: TimerWidget,
+    notifications: NotificationManager,
 }
 
 const TAB_PALETTE: [Option<[f32; 4]>; 4] = [
@@ -241,13 +243,21 @@ impl DemoState {
             (DndItemId(4), "Flags", IconKind::Key, 2, DropZoneId(3)),
         ];
 
-        let watermark = Watermark::new(ElementId(601), 540.0, 46.0).with_can_drag(true);
-        let keybinds_hud = HudContainer::new(ElementId(602), "Keybinds", 432.0, 210.0)
+        let watermark = Watermark::new(ElementId(601), 500.0, 44.0).with_can_drag(true);
+        let keybinds_hud = HudContainer::new(ElementId(602), "Keybinds", 420.0, 198.0)
             .with_icon(IconKind::Key)
             .with_can_drag(true);
-        let timer_hud = TimerWidget::new(ElementId(603), "Action Timer", 432.0, 354.0)
-            .with_icon(IconKind::Zap)
+        let timer_hud = TimerWidget::new(ElementId(603), "Action Timer", 420.0, 366.0)
+            .with_icon(IconKind::Clock)
             .with_can_drag(true);
+        let mut notifications = NotificationManager::new();
+        notifications.push_with_icon(
+            ToastLevel::Success,
+            Some(IconKind::Plug),
+            "Module Ready",
+            Some("Custom icon notification".into()),
+            60.0,
+        );
 
         Self {
             frame,
@@ -268,6 +278,7 @@ impl DemoState {
             watermark,
             keybinds_hud,
             timer_hud,
+            notifications,
         }
     }
 
@@ -607,6 +618,7 @@ impl DemoState {
                 std::str::from_utf8(&buf[..len]).unwrap_or("0.0s")
             };
             self.timer_hud.draw(ui, label, progress);
+            self.notifications.draw(ui);
         }
     }
 }
