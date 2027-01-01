@@ -239,6 +239,24 @@ if let Some(sw) = &mut settings_win {
 }
 ```
 
+### Bind Filter (Whitelist / Exclusions)
+
+By default `BindState::poll` accepts every physical keyboard key, modifier and mouse button
+(`LMB`/`RMB`/`MMB`/`M4`/`M5`). Restrict the capture set at startup:
+
+```rust
+use imgui::Key;
+use simona_ui::backend::bind::{clear_bind_whitelist, exclude_bind_key, set_bind_whitelist};
+
+// Only allow these binds:
+set_bind_whitelist(&[Key::MouseX1, Key::MouseX2, Key::F, Key::LeftShift]);
+// Or keep "allow all" and exclude the menu toggle key:
+clear_bind_whitelist();
+exclude_bind_key(Key::Delete);
+```
+
+`bind_filter()` returns a snapshot, and `is_bindable_key(key)` checks a single key.
+
 ### Extending `BindWindow` (Custom Actions & Extra Widgets)
 
 `BindWindow` and `ui_bind::draw_bind_icon_trigger_with` do not lock you into `Toggle`/`Hold` or fixed actions. Compose any owned `Widget` via `BindWindow::push(...)`, configure modes/header via `BindBodyOptions`, or append immediate-mode `simona-ui` controls (such as a target-value slider) inside `extra_body`:
